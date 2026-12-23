@@ -152,6 +152,9 @@ CD-quality WAV (44.1 kHz, 16-bit, stereo) is too much for the released 6 MHz
 core: it plays about 9% slow and leaves no time for the program. Use 22.05 kHz
 stereo or less, or an MP3.
 `init_mp3` copies a 3 KB module to `$0200`. See `examples/mp3`.
+Copy `examples/mp3/K2TEST.MP3` to the SD card's main folder for `examples/mp3`,
+`examples/game` and `tests/mp3stop.c`. `mksong.py` beside it made the song, which
+is original and under k2lib's license.
 `src/audio/vs1053b.asm` is an unmodified copy from Core2Test.
 
 ## Keyboard and joystick
