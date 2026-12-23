@@ -14,12 +14,22 @@ struct K2FarArgs
 	volatile unsigned	len;
 };
 
+struct K2MoveArgs
+{
+	volatile unsigned	dst;
+	volatile char		dst_bank;
+	volatile unsigned	src;
+	volatile char		src_bank;
+	volatile unsigned	last;       // length - 1
+};
+
 struct K2ByteArgs
 {
 	volatile char		b[8];
 };
 
 #define fargs	(*(struct K2FarArgs *)0x00e0)
+#define margs	(*(struct K2MoveArgs *)0x00e0)
 #define bargs	(*(struct K2ByteArgs *)0x00e0)
 
 // The compiler works out what a function reads and writes from its C code. A

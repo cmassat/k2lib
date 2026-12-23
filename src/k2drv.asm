@@ -80,6 +80,7 @@ all16   .macro
         jmp wait_frame          ; $202d
         jmp halt                ; $2030
         jmp vgm_run             ; $2033
+        jmp far_move            ; $2036
 
 ; ------------------------------------------------------------------
 ; Known state whatever launched us, then the C startup in emulation mode.
@@ -282,14 +283,43 @@ _done   #all8
 far_fill
         rep #$10
         .xl
+        lda ARG+3
+        sta ARG+4               ; two copies, to store 16 bits at a time
         ldy ARG+5
         beq _done
+        lda ARG+5
+        lsr a
+        bcc _even
+        dey                     ; odd length: top byte on its own
         lda ARG+3
-_loop   dey
         sta [ARG],y
         cpy #0
+        beq _done
+_even   rep #$20
+        .al
+        lda ARG+3
+_loop   dey
+        dey
+        sta [ARG],y             ; leaves the flags from dey
         bne _loop
 _done   #all8
+        rts
+
+; ARG+0 destination (3), ARG+3 source (3), ARG+6 length - 1 (2).
+; Neither side may cross a bank: mvn wraps there. far_copy in k2.c splits.
+far_move
+        lda ARG+2
+        sta _move + 1           ; mvn is opcode, destination bank, source bank
+        lda ARG+5
+        sta _move + 2
+        #all16
+        ldy ARG+0
+        ldx ARG+3
+        lda ARG+6
+_move   mvn #0, #0
+        phk
+        plb                     ; mvn left DBR at the destination bank
+        #all8
         rts
 
 ; Exactly one 8-bit access, so these are safe on I/O registers.

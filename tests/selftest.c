@@ -29,6 +29,57 @@ static bool roundtrip(far_t at, unsigned len)
 	return back[0] == 0xaa && back[len + 1] == 0xaa && far_peek(at + len) == 0x5a;
 }
 
+// Bytes that differ from place to place, and between banks
+static void pattern(far_t at, unsigned salt)
+{
+	for (unsigned i = 0; i < 600; i++)
+		buf[i] = (char)(i * 7 + (i >> 8) + salt);
+	far_write(at, buf, 600);
+}
+
+static bool same(far_t a, far_t b, unsigned len)
+{
+	far_read(buf, a, len);
+	far_read(back, b, len);
+	return !memcmp(buf, back, len);
+}
+
+static bool copied(far_t dst, far_t src, unsigned len)
+{
+	pattern(src, len);
+	far_fill(dst - 1, 0xaa, len + 2);
+	far_copy(dst, src, len);
+	return (!len || same(dst, src, len)) && far_peek(dst - 1) == 0xaa && far_peek(dst + len) == 0xaa;
+}
+
+// $12345 bytes: the source changes bank after $FF00, the destination after $8000
+static bool copied_long(void)
+{
+	const far_t		src = 0x0a0100ul, dst = 0x0c8000ul;
+	const unsigned long	len = 0x12345ul;
+	const unsigned long	at[5] = {0, 0x7f00, 0xfe00, 0x10000ul, 0x12345ul - 600};
+
+	for (char i = 0; i < 5; i++)
+		pattern(src + at[i], i * 31);
+	far_poke(dst - 1, 0x5a);
+	far_poke(dst + len, 0x5a);
+	far_copy(dst, src, len);
+	for (char i = 0; i < 5; i++)
+		if (!same(dst + at[i], src + at[i], 600))
+			return false;
+	return far_peek(dst - 1) == 0x5a && far_peek(dst + len) == 0x5a;
+}
+
+static bool filled(far_t at, unsigned len)
+{
+	far_fill(at - 1, 0xaa, len + 2);
+	far_fill(at, 0x33, len);
+	for (unsigned i = 0; i < len; i++)
+		if (far_peek(at + i) != 0x33)
+			return false;
+	return far_peek(at - 1) == 0xaa && far_peek(at + len) == 0xaa;
+}
+
 static int recurse(int n)
 {
 	return n ? recurse(n - 1) + n : 0;
@@ -87,6 +138,18 @@ int main(void)
 	far_fill(0x07fff0ul, 0x33, 0x21);
 	check("fill across a bank", far_peek(0x07fff0ul) == 0x33 &&
 		far_peek(0x080010ul) == 0x33 && far_peek(0x080011ul) != 0x33);
+
+	check("fill 0, 1, 2, 3, 256", filled(0x060101ul, 0) && filled(0x060101ul, 1) &&
+		filled(0x060101ul, 2) && filled(0x060100ul, 3) && filled(0x060101ul, 256));
+
+	check("far_copy, short", copied(0x090011ul, 0x0a0020ul, 0) && copied(0x090011ul, 0x0a0020ul, 1) &&
+		copied(0x090011ul, 0x0a0020ul, 600) &&
+		copied(0x08fffful, 0x0afffeul, 600) && copied(0x08fff0ul, 0x0afff0ul, 16));
+	pattern(0x090003ul, 9);
+	far_copy(0x0a0000ul, 0x090003ul, 600);
+	far_copy(0x090000ul, 0x090003ul, 600);
+	check("far_copy down over itself", same(0x090000ul, 0x0a0000ul, 600));
+	check("far_copy, $12345 bytes", copied_long());
 
 	io_write(0, 0xd00d, 0x42);
 	check("io register", io_read(0, 0xd00d) == 0x42 && far_peek(0xf0100dul) == 0x42);

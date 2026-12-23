@@ -33,6 +33,10 @@ void init_text(void);               // 80 x 60 text screen, cleared
 void far_read(void * dst, far_t src, unsigned len);
 void far_write(far_t dst, const void * src, unsigned len);
 void far_fill(far_t dst, char value, unsigned len);
+// Flat RAM to flat RAM, any length. If the two overlap, dst must be below src.
+// For C variables use far_read and far_write: the compiler cannot see this one
+// touch them.
+void far_copy(far_t dst, far_t src, unsigned long len);
 char far_peek(far_t addr);
 void far_poke(far_t addr, char value);
 

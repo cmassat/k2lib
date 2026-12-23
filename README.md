@@ -373,7 +373,8 @@ Drawing on the bitmap is what costs most, so redraw only what has changed.
 ## Rules
 
 - **Hardware registers:** use `io_read` / `io_write`. In flat mode `$Dxxx` is RAM.
-- **Beyond 64 KB:** use the `far_` calls. C pointers are 16-bit.
+- **Beyond 64 KB:** use the `far_` calls. C pointers are 16-bit. `far_copy(dst, src, len)`
+  copies flat RAM to flat RAM directly, any length, with no buffer in between.
 - **Bank switching is gone.** With flat RAM on, bank 0 ignores the MMU slots.
 - **No kernel** after `init_flat_mem`: the library owns the interrupts.
 - **Do not use** oscar64's `conio.h`, `getchar`/`gets`/`scanf`, file functions
@@ -410,6 +411,7 @@ the K2 for every key on the built-in and a PS/2 keyboard, and both joystick port
 SAM2695 were in tune by microphone, and `SONG.MP3` and a 22.05 kHz stereo WAV played
 with no late frame. Left and right have not been confirmed by ear. `examples/opl`,
 `examples/vgm` and `examples/files` also ran on the K2, see OPL3 and Files above.
+`far_copy` came later and also worked on the K2.
 `tests/writetest.c` has run in emulation only. It writes many files, so do not run it
 on a card you care about.
 

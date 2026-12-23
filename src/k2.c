@@ -40,6 +40,31 @@ __noinline void far_fill(far_t dst, char value, unsigned len)
 	__asm volatile { jsr 0x2012 }
 }
 
+__noinline void far_copy(far_t dst, far_t src, unsigned long len)
+{
+	while (len)
+	{
+		// As far as the nearer bank end. All counts are one less than the
+		// length, so that a whole bank fits in 16 bits.
+		unsigned	to = (unsigned)dst, from = (unsigned)src;
+		unsigned	last = ~(to > from ? to : from);
+		if (len - 1 < last)
+			last = (unsigned)(len - 1);
+
+		margs.dst = to;
+		margs.dst_bank = (char)(dst >> 16);
+		margs.src = from;
+		margs.src_bank = (char)(src >> 16);
+		margs.last = last;
+		__asm volatile { jsr 0x2036 }
+
+		unsigned long	done = (unsigned long)last + 1;
+		dst += done;
+		src += done;
+		len -= done;
+	}
+}
+
 __noinline char far_peek(far_t addr)
 {
 	fargs.addr = (unsigned)addr;
