@@ -1,47 +1,78 @@
 #!/bin/sh
 set -eu
 # Build and emulate the self test and hello at every supported optimization
-# level, in parallel. The file test runs on card images with and without a
-# partition table, with a bad sector, and with no card. Needs mkfs.fat, mtools,
+# level, all in parallel. The file test runs on card images with and without a
+# partition table, with a bad sector, and with no card. Needs mkfs.fat, mtools, Pillow,
 # and the 65816 core in ../../smw/tools/emu (or
 # K2_CPU_DIR). Also checks that -Os and wraparound code are refused.
 cd "$(dirname "$0")/.."
 
+# one GROUP -O?: each pair has its own output folder, so all can run at once.
 one() {
-    opt=$1; K2_OUT=$PWD/build/test$opt; export K2_OUT; r=0
-    ./build.sh "$opt" tests/selftest.c >/dev/null && ./build.sh "$opt" examples/hello/hello.c >/dev/null &&
-        ./build.sh "$opt" tests/filetest.c >/dev/null &&
-        ./build.sh "$opt" examples/mp3/mp3.c >/dev/null || return 1
-    # About as many instructions per frame as a 6 MHz K2 runs.
-    python3 tests/run_emu.py "$K2_OUT/mp3.pgz" --sd build/card/plain/card.img --steps 25001 \
-        --frames 400 --quiet --sound build/card/plain/K2TEST.MP3 --expect FINISHED || r=1
-    # tests/input.txt: some shifted typing, every key once, then held keys.
-    ./build.sh "$opt" examples/input/input.c >/dev/null || return 1
-    python3 tests/run_emu.py "$K2_OUT/input.pgz" --steps 25001 --frames 360 --quiet \
-        --input "$(cat tests/input.txt)" --expect 'KEYS LEFT: 0' --expect 'KEY CODE: 134' \
-        --expect "aA!\":Q2q3wa4zse5rd6cftx7yg8bhuv9ij0mkon-pl.;[,=]'/12 QWD" || r=1
-    # tests/ps2.txt: the same idea as raw PS/2 bytes, with the awkward cases.
-    python3 tests/run_emu.py "$K2_OUT/input.pgz" --steps 25001 --frames 420 --quiet \
-        --input "$(cat tests/ps2.txt)" --expect 'KEYS LEFT: 0' --expect 'KEY CODE: 128' \
-        --expect "aA!|~q1+90b\`q1zsaw2cxde43 vftr5nbhgy6mju78,kio09./l;p-'[=]\\" || r=1
-    # The test song is 4 s long, so play 1 s at a time here.
-    { echo '#define PLAY_FRAMES 60'; cat tests/mp3stop.c; } >"$K2_OUT/mp3stop.c"
-    ./build.sh "$opt" "$K2_OUT/mp3stop.c" >/dev/null || return 1
-    python3 tests/run_emu.py "$K2_OUT/mp3stop.pgz" --sd build/card/plain/card.img --steps 9001 \
-        --frames 3000 --quiet --expect 'MP3STOP DONE' --reject BAD || r=1
-    python3 tests/run_emu.py "$K2_OUT/selftest.pgz" --frames 4000 --quiet \
-        --expect 'SELFTEST PASSED' --reject 'BAD ' || r=1
+    opt=$2; K2_OUT=$PWD/build/test$2-$1; export K2_OUT; r=0
+    "$1" || r=1
+    return $r
+}
+
+build() { ./build.sh "$opt" "$1" >/dev/null; }
+emu() { f=$1; shift; python3 tests/run_emu.py "$K2_OUT/$f.pgz" --quiet "$@" || r=1; }
+
+base() {
+    build tests/selftest.c && build examples/hello/hello.c || return 1
+    emu selftest --frames 4000 --expect 'SELFTEST PASSED' --reject 'BAD '
     for entry in '' --native-entry; do
-        python3 tests/run_emu.py "$K2_OUT/hello.pgz" --frames 330 --quiet $entry \
-            --expect 'HELLO, WILDBITS K2!' --expect '$D6A7: $11' \
-            --expect 'This text went through flat RAM at $050000.' --expect '4 seconds' || r=1
+        emu hello --frames 330 $entry --expect 'HELLO, WILDBITS K2!' --expect '$D6A7: $11' \
+            --expect 'This text went through flat RAM at $050000.' --expect '4 seconds'
     done
+    return $r
+}
+
+file() {
+    build tests/filetest.c || return 1
     for card in plain mbr; do
         files $card || r=1
     done
     files plain --bad-sector "$(cat build/card/plain/bad.txt)" || r=1
-    python3 tests/run_emu.py "$K2_OUT/filetest.pgz" --frames 9000 --quiet \
-        --expect 'init_sd failed: error 12' || r=1
+    emu filetest --frames 9000 --expect 'init_sd failed: error 12'
+    return $r
+}
+
+# About as many instructions per frame as a 6 MHz K2 runs.
+mp3() {
+    build examples/mp3/mp3.c || return 1
+    emu mp3 --sd build/card/plain/card.img --steps 25001 --frames 400 \
+        --sound build/card/plain/K2TEST.MP3 --expect FINISHED
+    return $r
+}
+
+# The test song is 4 s long, so play 1 s at a time here.
+mp3stop() {
+    mkdir -p "$K2_OUT"
+    { echo '#define PLAY_FRAMES 60'; cat tests/mp3stop.c; } >"$K2_OUT/mp3stop.c"
+    build "$K2_OUT/mp3stop.c" || return 1
+    emu mp3stop --sd build/card/plain/card.img --steps 9001 --frames 3000 \
+        --expect 'MP3STOP DONE' --reject BAD
+    return $r
+}
+
+input() {
+    build examples/input/input.c || return 1
+    # tests/input.txt: some shifted typing, every key once, then held keys.
+    emu input --steps 25001 --frames 360 \
+        --input "$(cat tests/input.txt)" --expect 'KEYS LEFT: 0' --expect 'KEY CODE: 134' \
+        --expect "aA!\":Q2q3wa4zse5rd6cftx7yg8bhuv9ij0mkon-pl.;[,=]'/12 QWD"
+    # tests/ps2.txt: the same idea as raw PS/2 bytes, with the awkward cases.
+    emu input --steps 25001 --frames 420 \
+        --input "$(cat tests/ps2.txt)" --expect 'KEYS LEFT: 0' --expect 'KEY CODE: 128' \
+        --expect "aA!|~q1+90b\`q1zsaw2cxde43 vftr5nbhgy6mju78,kio09./l;p-'[=]\\"
+    return $r
+}
+
+gfx() {
+    build tests/gfxtest.c && build examples/picture/picture.c || return 1
+    emu gfxtest --steps 25001 --frames 4000 --expect 'GFXTEST PASSED' --reject BAD
+    emu picture --steps 25001 --frames 240 --sd build/card/plain/card.img \
+        --input 150:key:59:1 --picture build/card/plain/TESTCARD.K2P
     return $r
 }
 
@@ -60,14 +91,19 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
+groups='base file mp3 mp3stop input gfx'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
-    one $opt >build/test$opt.log 2>&1 &
-    pids="$pids $!"
+    for g in $groups; do
+        one $g $opt >build/test$opt-$g.log 2>&1 &
+        pids="$pids $!"
+    done
 done
 fail=0
 for p in $pids; do wait "$p" || fail=1; done
-for opt in -O0 -O1 -O2 -O3; do sed "s/^/$opt /" build/test$opt.log; done
+for opt in -O0 -O1 -O2 -O3; do
+    for g in $groups; do sed "s/^/$opt $g: /" build/test$opt-$g.log; done
+done
 
 if ./build.sh -Os tests/selftest.c 2>/dev/null; then echo "-Os was accepted"; fail=1; fi
 printf 'f:\n5251 : a2 fd __ LDX #$fd\n5253 : b5 30 __ LDA P3,x\n' >build/wrap.asm

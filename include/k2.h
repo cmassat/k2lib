@@ -64,6 +64,7 @@ enum K2FileError
 	K2_FILE_READ_ERROR,
 	K2_FILE_TOO_BIG,
 	K2_FILE_NOT_OPEN,
+	K2_FILE_NOT_PICTURE,        // load_picture: wrong size
 	K2_FILE_CARD = 0x10         // plus the step (1-9) the card stopped at
 };
 
@@ -139,6 +140,33 @@ enum K2Joy
 	K2_JOY_UP = 1, K2_JOY_DOWN = 2, K2_JOY_LEFT = 4, K2_JOY_RIGHT = 8,
 	K2_JOY_BUTTON0 = 16, K2_JOY_BUTTON1 = 32, K2_JOY_BUTTON2 = 64
 };
+
+// Bitmap graphics: 320 x 240, one byte per pixel, 256 colours. (0,0) is the top
+// left; some monitors hide about 8 pixels at the edges. Everything is clipped.
+// Colours 0-9 are the K2Color names; the rest are K2_RGB() and K2_GRAY().
+#define K2_BITMAP	0x040000ul      // pixels, to $052BFF
+#define K2_WIDTH	320
+#define K2_HEIGHT	240
+#define K2_RGB(r, g, b)	((char)(16 + 36 * (r) + 6 * (g) + (b)))    // each 0-5
+#define K2_GRAY(n)		((char)(232 + (n)))                     // 0-23
+
+void init_bitmap(void);             // standard colours, black screen
+void show_bitmap(void);             // switch to the bitmap, contents kept
+void show_text(void);               // back to text, contents kept
+
+void set_palette(char color, char r, char g, char b);
+void bitmap_clear(char color);
+void bitmap_pixel(int x, int y, char color);
+char bitmap_get(int x, int y);      // 0 outside the screen
+void bitmap_line(int x0, int y0, int x1, int y1, char color);
+void bitmap_box(int x, int y, int w, int h, char color);    // filled
+void bitmap_frame(int x, int y, int w, int h, char color);  // outline
+
+// Picture made by tools/mkpic.py. It replaces the colours as well.
+bool load_picture(const char * name);
+
+// Restart the K2, for leaving a program. Does not return.
+void k2_reset(void);
 
 void k2_halt(void);
 

@@ -183,6 +183,21 @@ class Bus:
         if m is self.io and i == 0x1707:
             self.sound.append((self.frame, v))
         m[i] = v
+        if m is self.io and i == 0x1F00 and v & 0x80:
+            self.dma(v)
+
+    def dma(self, ctrl):
+        """2D fill only, finished at once"""
+        r = self.io[0x1F00:0x1F14]
+        if ctrl != 0x87:
+            raise Fault(f'DMA mode ${ctrl:02X} is not modelled')
+        at, w, h, step = (int.from_bytes(r[a:b], 'little')
+                          for a, b in ((8, 11), (12, 14), (14, 16), (18, 20)))
+        if not w or not h or at < 0x40000 or at + step * (h - 1) + w > 0x100000:
+            raise Fault(f'bad DMA fill: ${at:06X} {w}x{h}')
+        for y in range(h):
+            self.ram[at + y * step:at + y * step + w] = r[1:2] * w
+        self.io[0x1F01] = 0             # reads back as status: not busy
 
 
 ZPX = {op for op, (mn, mode) in cpu65816.OPS.items() if mode == 'dpx'}
@@ -231,6 +246,8 @@ def main():
     ap.add_argument('--sound', help='the VS1053b must be sent exactly this file')
     ap.add_argument('--rate', type=int, default=16000, help='its bytes per second')
     ap.add_argument('--input', default='', help='FRAME:key|joy|ps2:N:0|1, comma separated')
+    ap.add_argument('--picture', help='must end showing exactly this .k2p file')
+    ap.add_argument('--save', help='write the bitmap and its colours to this .k2p file')
     ap.add_argument('--quiet', action='store_true')
     o = ap.parse_args()
 
@@ -301,7 +318,21 @@ def main():
             if worst > 4 * o.rate / 60 + 512:
                 ok = False
                 print('pacing is wrong')
-    if bus.io[0x1300] != 1 or bytes(bus.io[0x1304:0x1307]) != b'\x00\x00\x10' \
+    shown = bytes(bus.io[0x3000:0x3400] + bus.ram[0x40000:0x52C00])
+    if o.save:
+        open(o.save, 'wb').write(shown)
+    if o.picture:
+        if shown != open(o.picture, 'rb').read():
+            ok = False
+            print('picture differs')
+        if bus.io[0x100D:0x1010] != shown[:3]:
+            ok = False
+            print('background is not colour 0')
+        if bus.io[0x1000] != 0x0C or bus.io[0x1300] or bus.io[0x1001] & 0xC1 \
+                or bytes(bus.io[0x1100:0x1104]) != b'\x01\x00\x00\x04' or bus.io[0x1002] & 15:
+            ok = False
+            print('bitmap mode registers are wrong')
+    elif bus.io[0x1300] != 1 or bytes(bus.io[0x1304:0x1307]) != b'\x00\x00\x10' \
             or bytes(bus.io[0x1308:0x130B]) != b'\x00\x50\x10' or bus.io[0x1000] != 1:
         ok = False
         print('text mode registers are wrong')

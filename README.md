@@ -12,6 +12,7 @@ the program, does what C cannot: native mode, 24-bit memory, interrupts, text.
 sound was confirmed on the K2 by ear and microphone. `examples/input` passed on
 the K2 for every key on the built-in and a PS/2 keyboard, and both joystick ports
 (PS/2 Shift and number pad characters: emulation only).
+`tests/gfxtest.c`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
 `hello.pgz` also starts from the SD card. WAV playback is untested.
 
 ## Build and run
@@ -99,6 +100,27 @@ the same time. PS/2 means scan code set 2 and a US layout; its number pad types
 characters only, as if Num Lock is on, and its lock lights stay off. Plug it in
 before turning the K2 on. `examples/input` lights up each key as it is pressed.
 
+## Bitmap graphics
+
+```c
+init_bitmap();                                  // 320 x 240, 256 colours
+bitmap_box(40, 40, 100, 60, K2_RED);
+bitmap_line(0, 0, 319, 239, K2_RGB(5, 3, 0));   // each part 0-5
+if (init_sd() && load_picture("PHOTO.K2P"))     // replaces the colours too
+    wait_for_key();
+show_text();                                    // the text is still there
+```
+
+`python3 tools/mkpic.py photo.jpg PHOTO.K2P` converts an image (needs Pillow).
+Loading one takes about a third of a second. Text and bitmap are separate
+screens; `show_text` and `show_bitmap` switch between them. Large boxes and
+`bitmap_clear` use the DMA engine, which waits for vertical blank: up to a frame.
+Only fills use it, because Core2Test's `dma_probe` found that long copies go
+wrong. Colour 0 is transparent in hardware, so `set_palette(0, ...)` also sets
+the background. See `examples/picture`.
+
+`k2_reset()` leaves a program by restarting the K2, which brings back BASIC.
+
 ## Memory
 
 | Address | Use |
@@ -114,6 +136,7 @@ before turning the K2 on. `examples/input` lights up each key as it is pressed.
 | `$C000-$DFFF` | RAM once flat memory is on; `init_sd` puts the file module here |
 | `$E000-$FFFF` | RAM copy of flash, with the native vectors |
 | `$010000-$011FFF` | scratch during `init_flat_mem` only |
+| `$040000-$052BFF` | bitmap, once `init_bitmap` or `show_bitmap` is called |
 | `$100000-$107580` | text and colour planes |
 
 ## Rules

@@ -3,10 +3,10 @@
 
 Writes DIR/card.img, DIR/expect.txt (one expected screen line per file) and
 DIR/bad.txt (the card sector holding the start of k2coremgr.pgz), and
-DIR/K2TEST.MP3 (also on the card).
+DIR/K2TEST.MP3 and DIR/TESTCARD.K2P (also on the card).
 The files have the names filetest.c asks for but made-up contents. One is
 fragmented, and the directory runs over several clusters.
-Needs mkfs.fat and mtools.
+Needs mkfs.fat, mtools and Pillow.
 """
 import binascii
 import os
@@ -65,6 +65,11 @@ for i in range(153):
         rng.randrange(255) for _ in range(413 + pad))
 open(os.path.join(d, 'K2TEST.MP3'), 'wb').write(mp3)
 put('K2TEST.MP3', mp3)
+here = os.path.dirname(os.path.abspath(__file__))
+png, pic = os.path.join(d, 'testcard.png'), os.path.join(d, 'TESTCARD.K2P')
+subprocess.run([sys.executable, os.path.join(here, 'mktestcard.py'), png], check=True)
+subprocess.run([sys.executable, os.path.join(here, '../tools/mkpic.py'), png, pic], check=True)
+put('TESTCARD.K2P', open(pic, 'rb').read())
 with open(os.path.join(d, 'expect.txt'), 'w') as f:
     for name, n, asked in files:
         data = rng.randbytes(n)
