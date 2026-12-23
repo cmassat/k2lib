@@ -239,6 +239,20 @@ void line_write(K2Line * at, char line, far_t reg, const void * data, char len);
 void line_end(K2Line * at);
 void lines_show(const K2Line * list);       // every frame from the next; 0: stop
 
+// More sprites than the hardware has: a crowd uses each hardware sprite again
+// further down. Every frame add them all, in any order, then crowd_show().
+#define CROWD_MAX	192
+enum K2Flip
+{
+	K2_FLIP_ACROSS = 1, K2_FLIP_DOWN = 2
+};
+
+void crowd_use(char first, char count);     // these hardware sprites; not for sprite_ calls
+bool crowd_add(int x, int y, far_t pixels, char size, char flip);   // false: full
+// Show them from the next frame, with the writes in `lines` too (or 0). Returns how
+// many had to be left out: too many near the same height. Uses lines_show().
+char crowd_show(const K2Line * lines);
+
 // Tile maps: 0 is in front of 1, both are in front of the bitmap and behind the
 // sprites. Tiles are 8 x 8 pixels, 64 bytes each, colour 0 see-through, 256 to a
 // set. A map is w x h cells (at least 40 x 30, at most 255 each way) of two

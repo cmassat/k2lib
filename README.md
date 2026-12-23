@@ -34,7 +34,7 @@ the compiler. What it gets is access to the whole machine.
 | `src/k2.c` | the core: memory, I/O, text, time |
 | `src/k2drv.asm` | 65816: startup, native mode, flat memory, interrupts, text |
 | `src/audio/` | `k2_psg.c`, `k2_sid.c`, `k2_midi.c` (SAM2695), `k2_opl.c` (OPL3), `k2_mp3.c` and its 65816 driver |
-| `src/gfx/` | `k2_gfx.c` (bitmap), `k2_sprite.c`, `k2_tile.c` |
+| `src/gfx/` | `k2_gfx.c` (bitmap), `k2_sprite.c`, `k2_crowd.c` (multiplexer), `k2_line.c` (line interrupt), `k2_tile.c` |
 | `src/input/` | `k2_input.c`: keyboards and joysticks |
 | `src/fat/` | `k2_file.c` (reading), `k2_write.c` (folders, writing) and the 65816 SD card and FAT32 drivers |
 | `src/k2file.asm` | 65816: joins the SD card and MP3 drivers to the C code |
@@ -97,6 +97,7 @@ Then add what the program needs:
 | To get | Start with | Every frame |
 | --- | --- | --- |
 | Graphics, sprites, tile maps | `init_bitmap()` | move or scroll things |
+| More than 128 sprites | `init_bitmap()`, `crowd_use()` | `crowd_add()`, `crowd_show()` |
 | Files and folders on the SD card | `init_sd()` | |
 | MP3 music | `init_sd()`, `init_mp3()`, `stream_mp3()` | `mp3_update()` |
 | PSG sound effects | `init_psg()`, `psg_play()` | `psg_update()` |
@@ -243,27 +244,179 @@ far_write(K2_SPRITES, art, 256);        // 16 x 16 pixels, colour 0 see-through
 sprite_image(0, K2_SPRITES, 16);        // sprite 0 uses it
 sprite_move(0, 100, 60);
 sprite_show(0);
-sprite_flip(0, true, false);            // mirrored left to right
 if (sprites_touch(0, 1))
     pick_up();
 ```
 
-128 sprites of 8, 16, 24 or 32 pixels, in bitmap coordinates and colours. Lower
-numbers are in front. Several sprites can share one image. Move them right after
-`wait_frame()`. Mirroring and sprites 64 to 127 need a current K2 core.
-`examples/sprites` is a ship to steer around.
+128 sprites, 0 to 127, of 8, 16, 24 or 32 pixels, in bitmap coordinates and colours.
+Lower numbers are in front. Several sprites can share one image. Move them right after
+`wait_frame()`. `examples/sprites` is a ship to steer around.
 
-With many sprites, call `sprites_batch(true)` once. From then on the calls only take
-notes, at any time in the frame, and `sprites_flush()` shows them all together:
+| You want | Use |
+| --- | --- |
+| a few sprites | `sprite_move()` and the others, right after `wait_frame()` |
+| one drawing that faces both ways | `sprite_flip()` |
+| dozens, up to all 128 | `sprites_batch(true)`, then `sprites_flush()` every frame |
+| more than 128, up to 192 | a crowd: `crowd_add()`, `crowd_show()` |
+
+Flipping and sprites 64 to 127 need a current K2 core. The three programs below are
+complete: save one as `main.c` and build it as shown above.
+
+### Flipping
+
+`sprite_flip(n, across, down)` mirrors a sprite left to right, top to bottom, or both. It
+stays that way until the next `sprite_flip`, whatever else changes. So a fish drawn once,
+facing right, can swim both ways:
 
 ```c
-sprites_batch(true);
-while (playing) {
-    move_everything();                  // sprite_move() and the others
-    wait_frame();
-    sprites_flush();
+#include <k2.h>
+
+static const char fish[] =
+    "                "
+    "                "
+    "       ###      "
+    "      ####      "
+    "#    #######    "
+    "##  #########   "
+    "### ########o#  "
+    "############### "
+    "############### "
+    "### ########### "
+    "##  #########   "
+    "#    #######    "
+    "      ####      "
+    "       ##       "
+    "                "
+    "                ";
+
+int main(void)
+{
+    init_bitmap();
+    for (int i = 0; i < 256; i++)
+        far_poke(K2_SPRITES + i, fish[i] == '#' ? K2_ORANGE : fish[i] == 'o' ? K2_BLUE : 0);
+    sprite_image(0, K2_SPRITES, 16);
+    sprite_show(0);
+
+    int x = 0, step = 1;
+    for (;;)
+    {
+        wait_frame();
+        x += step;
+        if (x == 0 || x == 304)
+        {
+            step = -step;
+            sprite_flip(0, step < 0, false);    // look where it is going
+        }
+        sprite_move(0, x, 100);
+    }
 }
 ```
+
+### All 128 sprites
+
+There is too little time after `wait_frame()` to move dozens of sprites one by one before
+the picture starts. With `sprites_batch(true)` the sprite calls only take notes, at any
+time in the frame, and `sprites_flush()` shows them all together. Snow, with every sprite:
+
+```c
+#include <k2.h>
+
+static int x[128], y[128];
+
+int main(void)
+{
+    init_bitmap();
+    far_fill(K2_SPRITES, 0, 64);                // an 8 x 8 image, see-through,
+    for (char i = 2; i < 5; i++)
+        far_fill(K2_SPRITES + 8 * i + 2, K2_WHITE, 3);      // with a 3 x 3 flake
+
+    sprites_batch(true);                        // once
+    for (char i = 0; i < 128; i++)
+    {
+        x[i] = rand() % 320;
+        y[i] = rand() % 240;
+        sprite_image(i, K2_SPRITES, 8);         // all share the image
+        sprite_show(i);
+    }
+    for (;;)
+    {
+        for (char i = 0; i < 128; i++)
+        {
+            y[i] += 1 + (i & 1);                // half of them fall faster
+            if (y[i] >= 240)
+                y[i] = -8;
+            sprite_move(i, x[i], y[i]);
+        }
+        wait_frame();
+        sprites_flush();                        // every frame, right after it
+    }
+}
+```
+
+### More than 128: multiplexing
+
+A crowd is up to 192 sprites that share a few hardware ones. Add them all every frame, in
+any order. k2lib sorts them by height, and uses each hardware sprite again further down
+the screen, from the line interrupt. Here 160 squares share 63 hardware sprites, and
+sprite 0 stays an ordinary one:
+
+```c
+#include <k2.h>
+
+#define MANY 160
+
+static int x[MANY], y[MANY];
+
+int main(void)
+{
+    init_input();
+    init_bitmap();
+    far_fill(K2_SPRITES, K2_CYAN, 64);          // 8 x 8, for the crowd
+    far_fill(K2_SPRITES + 256, K2_YELLOW, 256); // 16 x 16, for the player
+    for (char i = 0; i < MANY; i++)
+    {
+        x[i] = rand() % 312;
+        y[i] = rand() % 232;
+    }
+
+    int px = 152, py = 112;
+    sprite_image(0, K2_SPRITES + 256, 16);      // the player: not in the crowd,
+    sprite_show(0);                             // so always in front of it
+    crowd_use(1, 63);                           // the crowd gets sprites 1 to 63
+
+    while (!key_down(K2_KEY_STOP))
+    {
+        for (char i = 0; i < MANY; i++)
+        {
+            if (++x[i] == 320)
+                x[i] = -8;
+            crowd_add(x[i], y[i], K2_SPRITES, 8, 0);
+        }
+        crowd_show(0);                          // from the next frame on
+        wait_frame();
+
+        input_update();
+        px += key_down(K2_KEY_RIGHT) - key_down(K2_KEY_LEFT);
+        py += key_down(K2_KEY_DOWN) - key_down(K2_KEY_UP);
+        sprite_move(0, px, py);
+    }
+    k2_reset();
+    return 0;
+}
+```
+
+- **Flipping:** the last argument of `crowd_add` is 0, `K2_FLIP_ACROSS`, `K2_FLIP_DOWN`,
+  or both added together.
+- **Too many at one height:** a hardware sprite is free again only below the last thing it
+  drew, so with 63 of them no more than 63 fit side by side. `crowd_show` returns how
+  many it had to leave out.
+- **In front:** which of two overlapping crowd sprites is in front can change as they
+  move. Keep those where it matters out of the crowd, as above.
+- **Time:** about a quarter of the frame for 64 sprites, just under half for 128.
+- **With a gradient:** a crowd uses `lines_show()` itself. Give your own list to
+  `crowd_show(list)` instead, and both work together.
+
+`examples/crowd` has 128 balls, shaded and bouncing, under a sky with a gradient.
 
 ## Changing things partway down the screen
 
@@ -449,6 +602,7 @@ with no late frame. Left and right have not been confirmed by ear. `examples/opl
 `far_copy` came later and also worked on the K2, and so did `tests/spritetest.c` with
 `sprites_batch`, sprites 64 to 127 and `sprite_flip`, `tests/linetest.c`,
 and `tests/linemp3.c`: a minute of MP3 with 30 line interrupts a frame and none late.
+`tests/crowdtest.c` and `examples/crowd` ran on it as well, with no frame late.
 `tests/writetest.c` has run in emulation only. It writes many files, so do not run it
 on a card you care about.
 

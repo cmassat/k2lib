@@ -9,6 +9,7 @@
 #pragma compile("gfx/k2_sprite.c")
 #pragma compile("gfx/k2_tile.c")
 #pragma compile("gfx/k2_line.c")
+#pragma compile("gfx/k2_crowd.c")
 #pragma compile("audio/k2_psg.c")
 #pragma compile("audio/k2_sid.c")
 #pragma compile("audio/k2_midi.c")

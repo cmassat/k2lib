@@ -29,7 +29,7 @@ INT_MASK0    = $f0166c
 SOF_BIT      = $01
 SOL_BIT      = $02
 LINT_CTRL    = $f01018           ; write only: these three read as the beam
-LINT_ROW     = $f01019           ; two for each bitmap line; 0 comes early, in the blank
+LINT_ROW     = $f01019           ; two for each bitmap line
 RAST_ROW     = $f0101a           ; the beam: the picture starts at RAST_TOP
 RAST_TOP     = 45
 
@@ -238,8 +238,9 @@ irq
         ldx line_next           ; a new list starts with a frame
         stx line_at
         beq _off
-        lda @w 0,x              ; always still to come
-        bpl _arm
+        lda @w 0,x
+        beq _write
+        bpl _arm                ; always still to come
         bra _off
 _line   beq _out
         #all16
@@ -252,6 +253,7 @@ _line   beq _out
 ; X = next entry. Do it now if the beam is there, or is about to be.
 _check  lda @w 0,x
         bmi _off
+        beq _write              ; row 0 is at once, in the vertical blank
 _beam   lda RAST_ROW
         cmp RAST_ROW            ; it may change between the two bytes
         bne _beam
@@ -280,7 +282,9 @@ _out    #all8
         rti
 
 ; Entry: row (2; negative ends the list), register in bank $F0 (2), data in
-; bank 0 (2), length (1), sprite half (1; 0 or $40)
+; bank 0 (2), length (1), sprite half (1; 0 or $40).
+; Last byte first: a sprite then gets its new Y before anything else. The other
+; way, VICKY may draw a line of it with the new size in the old place (seen on a K2).
 _write  txa
         clc
         adc #8
@@ -293,17 +297,21 @@ _write  txa
         sta MMU_IO_CTRL
         rep #$20
         .al
-        ldy @w 2,x
         lda @w 6,x
         and #$00ff
         dec a
         pha
-        lda @w 4,x
+        clc
+        adc @w 2,x
+        tay
+        lda 1,s
+        clc
+        adc @w 4,x
         tax
         pla
-        mvn #0, #`INT_PENDING0
+        mvp #0, #`INT_PENDING0
         phk
-        plb                     ; mvn left DBR at the I/O bank
+        plb                     ; mvp left DBR at the I/O bank
         ldx line_at
         bra _check
 stray   rti

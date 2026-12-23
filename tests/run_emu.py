@@ -319,6 +319,29 @@ def vgm_writes(d):
     return out
 
 
+def draw_line(bus, y, pix):
+    """Add line y as VICKY would draw it now: background, bitmap, sprites"""
+    row = bytearray(bus.ram[0x40000 + 320 * y:0x40000 + 320 * y + 320])
+    regs = bus.io[0x1900:0x1B00] + bus.sprites2
+    for n in reversed(range(128)):
+        r = regs[8 * n:8 * n + 8]
+        size = 32 - 8 * (r[0] >> 5 & 3)
+        at, sx, sy = (int.from_bytes(r[a:b], 'little') for a, b in ((1, 4), (4, 6), (6, 8)))
+        k = y - ((sy & 0x7FFF) - 32)
+        if not r[0] & 1 or not 0 <= k < size:
+            continue
+        at += (size - 1 - k if sy >> 15 else k) * size
+        for c in range(size):
+            px = (sx & 0x7FFF) - 32 + (size - 1 - c if sx >> 15 else c)
+            if 0 <= px < 320 and bus.ram[at + c]:
+                row[px] = bus.ram[at + c]
+    def rgb(a):
+        return bytes(bus.io[a + k] for k in (2, 1, 0))
+    colours = {v: rgb(0x3000 + 4 * v if v else 0x100D) for v in set(row)}
+    for v in row:
+        pix += colours[v]
+
+
 def draw(bus, path):
     """Assumes sprite 0 is in front and that the sprite origin is 32, 32,
     and that map pixel 8, 0 is at the top left"""
@@ -375,6 +398,7 @@ def main():
     ap.add_argument('--picture', help='must end showing exactly this .k2p file')
     ap.add_argument('--save', help='write the bitmap and its colours to this .k2p file')
     ap.add_argument('--png', help='draw the bitmap and sprites as an image (needs Pillow)')
+    ap.add_argument('--beam', type=int, help='draw this frame line by line; pure red in it is a fault')
     ap.add_argument('--quiet', action='store_true')
     o = ap.parse_args()
 
@@ -387,6 +411,7 @@ def main():
         events.setdefault(int(at), []).append((what, int(n), int(on)))
     cpu = cpu65816.CPU(bus)
     bus.cpu, bus.steps = cpu, o.steps
+    seen = bytearray()
     cpu.pc = load(bus, o.pgz)
     cpu.s = 0x01F3
     if o.native_entry:
@@ -410,6 +435,8 @@ def main():
                 for what, n, on in events.get(frame, ()):
                     bus.input(what, n, on)
                 bus.io[0x1660] |= 1
+            if frame == o.beam and len(seen) < 960 * 240 and bus.beam() >= 45 + len(seen) // 480:
+                draw_line(bus, len(seen) // 960, seen)
             if cpu.count >= bus.due:
                 bus.io[0x1660] |= 2
                 bus.due += o.steps
@@ -527,7 +554,15 @@ def main():
     shown = bytes(bus.io[0x3000:0x3400] + bus.ram[0x40000:0x52C00])
     if o.save:
         open(o.save, 'wb').write(shown)
-    if o.png:
+    if o.beam:
+        from PIL import Image
+        im = Image.frombytes('RGB', (320, 240), bytes(seen))
+        red = sum(im.getpixel((k % 320, k // 320)) == (255, 0, 0) for k in range(76800))
+        print(f'beam: {red} red pixels')
+        ok = ok and not red
+        if o.png:
+            im.save(o.png)
+    elif o.png:
         draw(bus, o.png)
     if o.picture:
         if shown != open(o.picture, 'rb').read():
@@ -540,6 +575,8 @@ def main():
                 or bytes(bus.io[0x1100:0x1104]) != b'\x01\x00\x00\x04' or bytes(bus.io[0x1002:0x1004]) != b'\x54\0':
             ok = False
             print('bitmap mode registers are wrong')
+    elif o.beam:
+        pass                            # it need not end with text
     elif bus.io[0x1300] != 1 or bytes(bus.io[0x1304:0x1307]) != b'\x00\x00\x10' \
             or bytes(bus.io[0x1308:0x130B]) != b'\x00\x50\x10' or bus.io[0x1000] != 1:
         ok = False

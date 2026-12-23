@@ -98,6 +98,26 @@ line() {
     return $r
 }
 
+# Three still pictures, checked line by line, and one that must fail.
+crowd() {
+    mkdir -p "$K2_OUT"
+    for p in 0 1 2 3; do
+        places=8 pic=$p
+        [ $p -lt 3 ] || { places=3 pic=2; }
+        { printf '#define PICTURE %s\n#define PLACES %s\n' $pic $places; cat tests/crowdtest.c; } >"$K2_OUT/crowd$p.c"
+        build "$K2_OUT/crowd$p.c" || return 1
+    done
+    for p in 0 1 2; do
+        emu crowd$p --steps 50001 --frames 75 --beam 70 --expect 'LEFT OUT 0,'
+    done
+    if python3 tests/run_emu.py "$K2_OUT/crowd3.pgz" --quiet --steps 50001 --frames 75 --beam 70 >/dev/null; then
+        echo "missing sprites were not noticed"; r=1
+    fi
+    build examples/crowd/crowd.c || return 1
+    emu crowd --steps 50001 --frames 150 --input 120:key:63:1 --expect ' 0 BALLS LEFT OUT'
+    return $r
+}
+
 tiles() {
     build tests/tiletest.c && build examples/tiles/tiles.c || return 1
     emu tiletest --steps 25001 --frames 1500 --expect 'ok   scroll' --expect 'TILETEST PASSED' --reject BAD
@@ -222,7 +242,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file write files_demo mp3 mp3stop input gfx sprites line tiles game midi sid opl vgm music'
+groups='base file write files_demo mp3 mp3stop input gfx sprites line crowd tiles game midi sid opl vgm music'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do
