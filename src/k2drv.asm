@@ -27,6 +27,11 @@ SLOT7_SHADOW     = $010000      ; 8 KB, scratch during init_flat only
 INT_PENDING0 = $f01660
 INT_MASK0    = $f0166c
 SOF_BIT      = $01
+SOL_BIT      = $02
+LINT_CTRL    = $f01018           ; write only: these three read as the beam
+LINT_ROW     = $f01019           ; two for each bitmap line; 0 comes early, in the blank
+RAST_ROW     = $f0101a           ; the beam: the picture starts at RAST_TOP
+RAST_TOP     = 45
 
 MSTR_CTRL_0 = $f01000
 MSTR_CTRL_1 = $f01001
@@ -81,6 +86,7 @@ all16   .macro
         jmp halt                ; $2030
         jmp vgm_run             ; $2033
         jmp far_move            ; $2036
+        jmp set_lines           ; $2039
 
 ; ------------------------------------------------------------------
 ; Known state whatever launched us, then the C startup in emulation mode.
@@ -189,11 +195,13 @@ _mask   sta INT_MASK0,x
         sta $ffe6               ; BRK
         sta $ffe8               ; ABORT
         sta $ffea               ; NMI
-        lda #sof_irq
+        lda #irq
         sta $ffee               ; IRQ
         #all8
 
-        lda #$ff ^ SOF_BIT
+        lda #0
+        sta LINT_CTRL
+        lda #$ff ^ SOF_BIT ^ SOL_BIT
         sta INT_MASK0
         lda #1
         sta flat_on
@@ -201,36 +209,114 @@ _mask   sta INT_MASK0,x
         rts
 
 ; ------------------------------------------------------------------
-; A/X/Y are pushed at the interrupted widths; plp restores those widths
-; before the pulls.
+; Start of frame, and the line interrupt with its list of writes. rti restores
+; the interrupted widths; the pushes are 16-bit so that B survives too.
 ; ------------------------------------------------------------------
-sof_irq
+irq
+        #all16
         pha
         phx
         phy
-        php
         phb
         phd
-        #all16
         lda #0
         tcd
         #all8
         phk
         plb
+        lda MMU_IO_CTRL         ; the list may switch the sprite half
+        pha
         lda INT_PENDING0
-        and #SOF_BIT
-        beq _no
+        and #SOF_BIT | SOL_BIT
         sta INT_PENDING0        ; write 1 to clear
+        lsr a
+        bcc _line
         inc frames
-        bne _no
+        bne +
         inc frames + 1
-_no     pld
++       #all16
+        ldx line_next           ; a new list starts with a frame
+        stx line_at
+        beq _off
+        lda @w 0,x              ; always still to come
+        bpl _arm
+        bra _off
+_line   beq _out
+        #all16
+        ldx line_at
+        beq _off
+        lda @w 0,x
+        bpl _write              ; its line has come: no need to ask the beam
+        bra _off
+
+; X = next entry. Do it now if the beam is there, or is about to be.
+_check  lda @w 0,x
+        bmi _off
+_beam   lda RAST_ROW
+        cmp RAST_ROW            ; it may change between the two bytes
+        bne _beam
+        sec
+        sbc #RAST_TOP - 1       ; the row after this one
+        sec
+        sbc @w 0,x
+        bpl _write
+        lda @w 0,x
+_arm    sta LINT_ROW
+        sep #$20
+        lda #1
+        bra _ctrl
+_off    sep #$20
+        lda #0
+_ctrl   sta LINT_CTRL
+_out    #all8
+        pla
+        sta MMU_IO_CTRL
+        #all16
+        pld
         plb
-        plp
         ply
         plx
         pla
+        rti
+
+; Entry: row (2; negative ends the list), register in bank $F0 (2), data in
+; bank 0 (2), length (1), sprite half (1; 0 or $40)
+_write  txa
+        clc
+        adc #8
+        sta line_at
+        sep #$20
+        .as
+        lda MMU_IO_CTRL
+        and #$bf
+        ora @w 7,x
+        sta MMU_IO_CTRL
+        rep #$20
+        .al
+        ldy @w 2,x
+        lda @w 6,x
+        and #$00ff
+        dec a
+        pha
+        lda @w 4,x
+        tax
+        pla
+        mvn #0, #`INT_PENDING0
+        phk
+        plb                     ; mvn left DBR at the I/O bank
+        ldx line_at
+        bra _check
 stray   rti
+
+; ARG+0 list for the next frame on (2), or 0 for none
+set_lines
+        rep #$20
+        .al
+        lda ARG+0
+        sta line_next
+        sep #$20
+        .as
+        rts
 
 ; ------------------------------------------------------------------
 ; ARG+0 far address (3), ARG+3 near address (2), ARG+5 length (2)
@@ -664,6 +750,8 @@ _length .byte 0, 0, 0, 1, 2, 2, 0, 0, 0, 0, 2, 2, 3, 3, 4, 4
 ; ------------------------------------------------------------------
 flat_on .byte 0
 frames  .word 0
+line_next .word 0               ; list for the next frame, 0: none
+line_at .word 0                 ; next entry in this frame
 pos_x   .word 0
 pos_y   .word 0
 cell    .word 0                 ; character, attribute (always 0)

@@ -222,6 +222,23 @@ bool sprites_touch(char a, char b);         // both shown, and squares overlap
 void sprites_batch(bool on);
 void sprites_flush(void);                    // right after wait_frame()
 
+// Writes to VICKY while it draws, from an interrupt: the sprites, the background
+// colour ($F0100D: B, G, R) and tile_set addresses can change partway down the
+// screen. Tile map positions cannot: VICKY reads those once per frame.
+struct K2Line
+{
+	int				row;            // two for each line; -1 ends the list
+	unsigned		reg;
+	const void *	data;
+	char			len, half;      // half: $40 for the registers of sprites 64-127
+};
+
+// Lines 0 (just before the picture) to 239, in order, and 1 to 255 bytes each. The data is read when the
+// line comes, so it must stay where it is.
+void line_write(K2Line * at, char line, far_t reg, const void * data, char len);
+void line_end(K2Line * at);
+void lines_show(const K2Line * list);       // every frame from the next; 0: stop
+
 // Tile maps: 0 is in front of 1, both are in front of the bitmap and behind the
 // sprites. Tiles are 8 x 8 pixels, 64 bytes each, colour 0 see-through, 256 to a
 // set. A map is w x h cells (at least 40 x 30, at most 255 each way) of two

@@ -89,6 +89,15 @@ sprites() {
     return $r
 }
 
+# Each frame needs its real length here, for the beam: about 50,000 instructions.
+line() {
+    build tests/linetest.c && build tests/linemp3.c || return 1
+    emu linetest --steps 50001 --frames 600 --expect 'LINETEST PASSED' --reject BAD
+    emu linemp3 --sd build/card/plain/card.img --steps 25001 --frames 400 \
+        --sound build/card/plain/K2TEST.MP3 --expect 'mp3 error 0' --expect 'LINEMP3 DONE' --reject BAD
+    return $r
+}
+
 tiles() {
     build tests/tiletest.c && build examples/tiles/tiles.c || return 1
     emu tiletest --steps 25001 --frames 1500 --expect 'ok   scroll' --expect 'TILETEST PASSED' --reject BAD
@@ -213,7 +222,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file write files_demo mp3 mp3stop input gfx sprites tiles game midi sid opl vgm music'
+groups='base file write files_demo mp3 mp3stop input gfx sprites line tiles game midi sid opl vgm music'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

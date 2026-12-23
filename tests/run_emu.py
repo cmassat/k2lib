@@ -109,6 +109,7 @@ class Bus:
         self.io = bytearray(rng.randbytes(0x10000))
         self.flash = bytearray(rng.randbytes(0x2000))
         self.sprites2 = bytearray(rng.randbytes(0x200))     # 64-127, see where()
+        self.lint, self.due = bytearray(3), float('inf')
         self.mem_ctrl = self.io_ctrl = 0
         self.io[0x166C:0x1670] = b'\xff' * 4
         self.io[0x1660:0x1664] = b'\xff' * 4
@@ -164,6 +165,8 @@ class Bus:
         if a == 1:
             return self.io_ctrl
         m, i = self.where(a)
+        if m is self.io and i in (0x101A, 0x101B):
+            return self.beam() >> 8 * (i & 1) & 0xFF
         if m is self.io and i in (0x1D00, 0x1D01):
             return self.spi if i & 1 else self.io[i] & 0x7F
         if m is self.io and i == 0x1644:
@@ -192,13 +195,17 @@ class Bus:
             return
         if a < 0x10 and not (self.mem_ctrl & 0x80 and a in (3, 15)):
             raise Fault(f'stray write to MMU register ${a:04X}')
-        if 0x2000 <= a < 0x2039:
+        if 0x2000 <= a < 0x203C:
             raise Fault(f'write into the driver jump table at ${a:04X}')
         m, i = self.where(a)
         if m is self.flash:
             raise Fault(f'write to flash at ${a:04X}')
         if m is self.io and 0x1660 <= i < 0x1664:
             m[i] &= ~v & 0xFF           # write 1 to clear
+            return
+        if m is self.io and 0x1018 <= i < 0x101B:       # these read as the beam
+            self.lint[i - 0x1018] = v
+            self.arm()
             return
         if m is self.io and i == 0x1D01:
             self.spi = self.card.byte(v, self.io[0x1D00] & 1) if self.card else 0xFF
@@ -218,6 +225,22 @@ class Bus:
         m[i] = v
         if m is self.io and i == 0x1F00 and v & 0x80:
             self.dma(v)
+
+    def beam(self):
+        """525 rows from the start-of-frame interrupt, the picture from 45 on"""
+        return self.cpu.count % self.steps * 525 // self.steps
+
+    def arm(self):
+        """instruction count at which the line interrupt comes. For row 0 that is at
+        once in the vertical blank, not at the top of the picture (seen on a K2)"""
+        row = self.lint[1] | (self.lint[2] & 15) << 8
+        row = row + 45 if row else 1
+        now = self.cpu.count
+        self.due = now - now % self.steps + -(-row * self.steps // 525)
+        if self.due <= now:
+            self.due += self.steps
+        if not self.lint[0] & 1 or row >= 525:
+            self.due = float('inf')
 
     def dma(self, ctrl):
         """2D fill only, finished at once"""
@@ -363,6 +386,7 @@ def main():
         at, what, n, on = e.split(':')
         events.setdefault(int(at), []).append((what, int(n), int(on)))
     cpu = cpu65816.CPU(bus)
+    bus.cpu, bus.steps = cpu, o.steps
     cpu.pc = load(bus, o.pgz)
     cpu.s = 0x01F3
     if o.native_entry:
@@ -386,6 +410,9 @@ def main():
                 for what, n, on in events.get(frame, ()):
                     bus.input(what, n, on)
                 bus.io[0x1660] |= 1
+            if cpu.count >= bus.due:
+                bus.io[0x1660] |= 2
+                bus.due += o.steps
             if not cpu.e and not cpu.p & 4 and bus.io[0x1660] & ~bus.io[0x166C] & 0xFF:
                 irqs += 1
                 cpu.interrupt(bus.ram[0xFFEE] | bus.ram[0xFFEF] << 8)

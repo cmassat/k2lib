@@ -265,6 +265,27 @@ while (playing) {
 }
 ```
 
+## Changing things partway down the screen
+
+VICKY reads the sprites, the background colour and the `tile_set` addresses while it
+draws, so a list of writes can change them at chosen lines, from the line interrupt:
+
+```c
+static K2Line list[3];                  // one more than there are writes
+static char blue[3] = {200, 80, 0}, green[3] = {0, 90, 0};     // B, G, R
+
+line_write(list, 0, 0xF0100D, blue, 3);         // the background: sky,
+line_write(list + 1, 160, 0xF0100D, green, 3);  // and grass from line 160
+line_end(list + 2);
+lines_show(list);                       // every frame, until lines_show(0)
+```
+
+The list and its data are read when each line comes, so keep them `static`. To change
+them, fill a second list, call `lines_show` with it and then `wait_frame()`; after that
+the first is free. One write of eight sprites' registers takes about a line or two, and
+sprites can be used again a line after that: `tests/linetest.c` shows 48 with 8. Tile
+map positions cannot change this way, because VICKY reads them once per frame.
+
 ## Tile maps
 
 ```c
@@ -426,7 +447,8 @@ SAM2695 were in tune by microphone, and `SONG.MP3` and a 22.05 kHz stereo WAV pl
 with no late frame. Left and right have not been confirmed by ear. `examples/opl`,
 `examples/vgm` and `examples/files` also ran on the K2, see OPL3 and Files above.
 `far_copy` came later and also worked on the K2, and so did `tests/spritetest.c` with
-`sprites_batch`, sprites 64 to 127 and `sprite_flip`.
+`sprites_batch`, sprites 64 to 127 and `sprite_flip`, `tests/linetest.c`,
+and `tests/linemp3.c`: a minute of MP3 with 30 line interrupts a frame and none late.
 `tests/writetest.c` has run in emulation only. It writes many files, so do not run it
 on a card you care about.
 
