@@ -256,8 +256,9 @@ static void start_song(char which)
 		card = init_sd();
 	if (card && !mp3)
 		mp3 = init_mp3();
+	// names[which], not names[3]: oscar64 v1.32.273 gets the address of names[3] wrong.
 	bool	ok = which == 3
-		? load_file(names[3], K2_MUSIC, 0x40000) && midi_play(K2_MUSIC, file_size())
+		? load_file(names[which], K2_MUSIC, 0x40000) && midi_play(K2_MUSIC, file_size())
 		: stream_mp3(names[which]);
 	if (ok)
 	{
