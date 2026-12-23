@@ -5,13 +5,23 @@ C for the Wildbits / Foenix **F256K2 (Core2x, 65816)** with an unmodified
 ordinary 8-bit code. A small 65816 driver, assembled by 64tass and embedded in
 the program, does what C cannot: native mode, 24-bit memory, interrupts, text.
 
+## Try it
+
+Ready-to-run demos are on the [releases page](https://github.com/cmassat/k2lib/releases):
+copy them to the SD card's main folder and start them from the K2. Reports of what
+works and what does not are welcome as
+[issues](https://github.com/cmassat/k2lib/issues).
+
+To write your own program without an assembler, follow [QUICKSTART.md](QUICKSTART.md).
+
 ## How it works
 
 oscar64 compiles all the C, yours and k2lib's. It only knows the 6502, whose code
 a 65816 also runs, so the parts that need a 65816 are written by hand in assembly
 and called from C like any other function. `build.sh` runs the three steps:
 
-1. **64tass** assembles the 65816 code in `src/`.
+1. **64tass** assembles the 65816 code in `src/`. Without 64tass, the same code comes
+   ready-made from `prebuilt/`.
 2. **oscar64** compiles your program with the library, and embeds that code.
 3. **Python scripts** check the result and pack it as a `.pgz` for the K2.
 
@@ -34,8 +44,7 @@ the compiler. What it gets is access to the whole machine.
 k2lib stays in its own folder. Your program has one `#include`, and one script
 builds it.
 
-**1. Set up once.** Install [64tass](https://tass64.sourceforge.net/) and
-Python 3, put oscar64 beside k2lib, and build it:
+**1. Set up once.** Install Python 3, put oscar64 beside k2lib, and build it:
 
 ```sh
 git clone https://github.com/drmortalwombat/oscar64
@@ -43,6 +52,7 @@ make -C oscar64/make compiler
 git clone https://github.com/cmassat/k2lib
 ```
 
+You need [64tass](https://tass64.sourceforge.net/) only to change the assembly code.
 If oscar64 is somewhere else, set `OSCAR64=/path/to/oscar64/bin/oscar64`.
 
 **2. Write a program**, `mygame/main.c`:
@@ -325,3 +335,7 @@ other projects: a 65816 core (`K2_CPU_DIR`) and a few Core2Test samples.
 ## License
 
 MIT, see `LICENSE`. The font is in the public domain, see `src/font8x8.txt`.
+
+Programs built with oscar64 may be distributed
+[without any requirements](https://github.com/drmortalwombat/oscar64/issues/399);
+its author would like a mention that they were built with it.

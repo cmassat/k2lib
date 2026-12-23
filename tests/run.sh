@@ -150,6 +150,13 @@ for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do sed "s/^/$opt $g: /" build/test$opt-$g.log; done
 done
 
+# The ready-made drivers must match the source, and be enough without 64tass.
+for b in k2drv k2file k2mp3; do
+    cmp build/test-O2-base/$b.bin prebuilt/$b.bin || { echo "prebuilt/$b.bin is stale: ./build.sh --prebuilt"; fail=1; }
+done
+K2_TASS=none K2_OUT=$PWD/build/notass ./build.sh examples/hello/hello.c >/dev/null &&
+    cmp build/notass/hello.pgz build/test-O2-base/hello.pgz && echo "PASS without 64tass" || fail=1
+
 if ./build.sh -Os tests/selftest.c 2>/dev/null; then echo "-Os was accepted"; fail=1; fi
 printf 'f:\n5251 : a2 fd __ LDX #$fd\n5253 : b5 30 __ LDA P3,x\n' >build/wrap.asm
 if python3 tools/check816.py build/wrap.asm 2>/dev/null; then echo "check816 missed a wrap"; fail=1; fi

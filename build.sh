@@ -1,9 +1,25 @@
 #!/bin/sh
 set -eu
 # Build a C program against k2lib:  ./build.sh [-O2] path/to/program.c
+#   ./build.sh --prebuilt      after changing the assembly: renew prebuilt/ (needs 64tass)
+# The 65816 drivers are assembled if 64tass is installed, else taken from prebuilt/.
 # Output: build/NAME.pgz (or $K2_OUT/NAME.pgz).  Compiler: $OSCAR64, or the sibling oscar64 checkout.
 
 root=$(cd "$(dirname "$0")" && pwd)
+tass=${K2_TASS:-64tass}
+
+assemble() {        # the 65816 drivers, into folder $1
+    "$tass" -q -Wall -Wno-portable -b --list="$1/k2drv.lst" -o "$1/k2drv.bin" "$root/src/k2drv.asm"
+    for part in file mp3; do
+        "$tass" -q -Wall -Wno-portable -b -Wno-strict-bool -Wno-implied-reg -D sd.SD_WAIT=1 --output-section=$part \
+            --list="$1/k2$part.lst" -o "$1/k2$part.bin" "$root/src/k2file.asm"
+    done
+}
+
+if [ "${1:-}" = --prebuilt ]; then
+    assemble "$root/prebuilt"
+    exit
+fi
 opt=-O2
 case "${1:-}" in -O*) opt=$1; shift ;; esac
 case $opt in
@@ -25,11 +41,12 @@ fi
 }
 
 mkdir -p "$out"
-64tass -q -Wall -Wno-portable -b --list="$out/k2drv.lst" -o "$out/k2drv.bin" "$root/src/k2drv.asm"
-for part in file mp3; do
-    64tass -q -Wall -Wno-portable -b -Wno-strict-bool -Wno-implied-reg -D sd.SD_WAIT=1 --output-section=$part \
-        --list="$out/k2$part.lst" -o "$out/k2$part.bin" "$root/src/k2file.asm"
-done
+if command -v "$tass" >/dev/null; then
+    assemble "$out"
+else
+    echo "no 64tass: using the drivers in prebuilt/"
+    cp "$root"/prebuilt/*.bin "$out/"
+fi
 "$OSCAR64" -n "$opt" -tm=x16 -tf=bin -i="$root/include" -i="$root/src" -i="$out" -o="$out/$name.bin" "$src"
 python3 "$root/tools/check816.py" "$out/$name.asm"
 python3 "$root/tools/mkpgz.py" "$out/$name.bin" "$out/k2drv.bin" "$out/$name.pgz"
