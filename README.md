@@ -12,7 +12,7 @@ the program, does what C cannot: native mode, 24-bit memory, interrupts, text.
 sound was confirmed on the K2 by ear and microphone. `examples/input` passed on
 the K2 for every key on the built-in and a PS/2 keyboard, and both joystick ports
 (PS/2 Shift and number pad characters: emulation only).
-WAV playback and starting a program from the SD card are untested.
+`hello.pgz` also starts from the SD card. WAV playback is untested.
 
 ## Build and run
 
