@@ -247,3 +247,8 @@ Drawing on the bitmap is what costs most, so redraw only what has changed.
 
 `tests/run_autotest.py` runs an oscar64 autotest in native mode, to recheck
 the compiler after an update.
+
+## License
+
+MIT, see `LICENSE`. The one exception is the font, `src/f256_bigblue-charset.fnt`,
+which came with Core2Test: its author and terms still have to be confirmed.
