@@ -176,6 +176,22 @@ void sprite_show(char n);
 void sprite_hide(char n);
 bool sprites_touch(char a, char b);         // both shown, and squares overlap
 
+// Tile maps: 0 is in front of 1, both are in front of the bitmap and behind the
+// sprites. Tiles are 8 x 8 pixels, 64 bytes each, colour 0 see-through, 256 to a
+// set. A map is w x h cells (at least 40 x 30, at most 255 each way) of two
+// bytes: tile + 256 * set. Tiles and maps are in flat RAM.
+#define K2_TILES	0x080000ul      // a good place for sets, $4000 bytes each
+#define K2_MAPS		0x0a0000ul      // and for maps, 2 * w * h bytes each
+
+void tile_set(char set, far_t pixels);      // set 0-7
+void tilemap_show(char map, far_t cells, int w, int h);     // map 0 or 1
+void tilemap_hide(char map);
+void tilemap_fill(char map, unsigned cell);
+void tilemap_put(char map, int x, int y, unsigned cell);
+unsigned tilemap_get(char map, int x, int y);   // 0 outside the map
+// The map pixel for the top left of the screen: 0 to 8 * w - 320, 8 * h - 240.
+void tilemap_scroll(char map, int x, int y);
+
 // Restart the K2, for leaving a program. Does not return.
 void k2_reset(void);
 

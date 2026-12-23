@@ -12,7 +12,8 @@ the program, does what C cannot: native mode, 24-bit memory, interrupts, text.
 sound was confirmed on the K2 by ear and microphone. `examples/input` passed on
 the K2 for every key on the built-in and a PS/2 keyboard, and both joystick ports
 (PS/2 Shift and number pad characters: emulation only).
-`tests/gfxtest.c`, `tests/spritetest.c`, `examples/sprites`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
+`tests/gfxtest.c`, `tests/spritetest.c`, `tests/tiletest.c`,
+`examples/sprites`, `examples/tiles`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
 `hello.pgz` also starts from the SD card. WAV playback is untested.
 
 ## Build and run
@@ -134,6 +135,22 @@ if (sprites_touch(0, 1))
 numbers are in front. Several sprites can share one image. Move them right after
 `wait_frame()`. `examples/sprites` is a ship to steer around.
 
+## Tile maps
+
+```c
+tile_set(0, K2_TILES);                  // 8 x 8 tiles, 64 bytes each
+tilemap_show(0, K2_MAPS + 2, 104, 30);  // map 0 is in front of map 1
+tilemap_put(0, 5, 20, 1);               // tile 1 of set 0
+tilemap_put(0, 6, 20, 0x103);           // tile 3 of set 1
+tilemap_scroll(0, x, y);                // in pixels, after wait_frame()
+```
+
+From the back: bitmap, map 1, map 0, sprites. Colour 0 is see-through in all but
+the bitmap, and all four share its coordinates and colours. A map does not wrap:
+for an endless one, repeat its first 40 columns at the end, as `examples/tiles`
+does. The two bytes before a map are its hidden first column, so leave them free.
+The K2's tile map registers cannot be read back.
+
 `k2_reset()` leaves a program by restarting the K2, which brings back BASIC.
 
 ## Memory
@@ -152,7 +169,7 @@ numbers are in front. Several sprites can share one image. Move them right after
 | `$E000-$FFFF` | RAM copy of flash, with the native vectors |
 | `$010000-$011FFF` | scratch during `init_flat_mem` only |
 | `$040000-$052BFF` | bitmap, once `init_bitmap` or `show_bitmap` is called |
-| `$060000-$0FFFFF` | free; `K2_SPRITES` is `$060000` |
+| `$060000-$0FFFFF` | free; suggested: `K2_SPRITES` `$060000`, `K2_TILES` `$080000`, `K2_MAPS` `$0A0000` |
 | `$100000-$107580` | text and colour planes |
 
 ## Rules

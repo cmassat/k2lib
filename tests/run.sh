@@ -54,6 +54,15 @@ sprites() {
     return $r
 }
 
+tiles() {
+    build tests/tiletest.c && build examples/tiles/tiles.c || return 1
+    emu tiletest --steps 25001 --frames 1500 --expect 'ok   scroll' --expect 'TILETEST PASSED' --reject BAD
+    # Hold down until the ground pushes back, then STOP.
+    emu tiles --steps 25001 --frames 500 --input 60:joy:1:1,240:joy:1:0,300:key:63:1 \
+        --expect 'GROUND: TOUCHED'
+    return $r
+}
+
 # The test song is 4 s long, so play 1 s at a time here.
 mp3stop() {
     mkdir -p "$K2_OUT"
@@ -100,7 +109,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file mp3 mp3stop input gfx sprites'
+groups='base file mp3 mp3stop input gfx sprites tiles'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

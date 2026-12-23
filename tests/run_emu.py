@@ -234,9 +234,22 @@ def load(bus, path):
 
 
 def draw(bus, path):
-    """Assumes sprite 0 is in front and that the sprite origin is 32, 32"""
+    """Assumes sprite 0 is in front and that the sprite origin is 32, 32,
+    and that map pixel 8, 0 is at the top left"""
     from PIL import Image
     pix = bytearray(bus.ram[0x40000:0x52C00])
+    for m in (1, 0):
+        r = bus.io[0x1200 + 12 * m:0x120C + 12 * m]
+        cells, sx, sy = (int.from_bytes(r[a:b], 'little') for a, b in ((1, 4), (8, 10), (10, 12)))
+        sx, sy = ((v >> 4) * 8 + (v & 7) for v in (sx, sy))
+        sx += 8
+        for k in range(320 * 240 if r[0] & 1 else 0):
+            px, py = k % 320 + sx, k // 320 + sy
+            c = cells + 2 * (py // 8 * r[4] + px // 8)
+            t = bus.io[0x1280 + 4 * (bus.ram[c + 1] & 7):][:3]
+            v = bus.ram[int.from_bytes(t, 'little') + 64 * bus.ram[c] + py % 8 * 8 + px % 8]
+            if v:
+                pix[k] = v
     for n in reversed(range(64)):
         r = bus.io[0x1900 + 8 * n:0x1908 + 8 * n]
         size = 32 - 8 * (r[0] >> 5 & 3)
@@ -349,8 +362,8 @@ def main():
         if bus.io[0x100D:0x1010] != shown[:3]:
             ok = False
             print('background is not colour 0')
-        if bus.io[0x1000] != 0x2C or bus.io[0x1300] or bus.io[0x1001] & 0xC1 \
-                or bytes(bus.io[0x1100:0x1104]) != b'\x01\x00\x00\x04' or bus.io[0x1002] & 15:
+        if bus.io[0x1000] != 0x3C or bus.io[0x1300] or bus.io[0x1001] & 0xC1 \
+                or bytes(bus.io[0x1100:0x1104]) != b'\x01\x00\x00\x04' or bytes(bus.io[0x1002:0x1004]) != b'\x54\0':
             ok = False
             print('bitmap mode registers are wrong')
     elif bus.io[0x1300] != 1 or bytes(bus.io[0x1304:0x1307]) != b'\x00\x00\x10' \
