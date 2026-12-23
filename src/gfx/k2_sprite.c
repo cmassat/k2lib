@@ -3,74 +3,114 @@
 // ---- Sprites. The hardware's (0,0) is 32 pixels up and left of the bitmap's,
 // for every size: measured by tests/spritetest.c. Core2Test's 24 is against tiles.
 
-struct K2Sprite
+struct K2Sprite                     // as in the hardware
 {
-	char	ctrl, addr[3];          // as in the hardware
-	int		x, y;
-	char	size;
-	bool	shown;
+	char		ctrl, addr[3];
+	unsigned	x, y;               // 32 more than in the bitmap
 };
 
-static K2Sprite k2_sprites[64];
+static K2Sprite	k2_sprites[64];     // what VICKY has, or gets at the next flush
+static char		k2_ctrl[64];        // ctrl while on the screen; 0: no image yet
+static char		k2_size[64];
+static bool		k2_shown[64];
+static bool		k2_placed, k2_batch;
+static char		k2_first = 64, k2_last;     // changed since the last flush
+
+// A sprite that was never moved is at 0, 0.
+static __noinline void sprite_setup(void)
+{
+	for (char i = 0; i < 64; i++)
+		k2_sprites[i].x = k2_sprites[i].y = 32;
+	k2_placed = true;
+}
 
 static __noinline void sprite_update(char n)
 {
-	K2Sprite	*	s = k2_sprites + (n & 63);
-	int				size = s->size;
-	char			reg[8];
+	K2Sprite	*	s = k2_sprites + n;
+	char			edge = 32 - k2_size[n];
+	unsigned		x = s->x, y = s->y;
 
-	bool	on = s->shown && s->x > -size && s->y > -size &&
-		s->x < K2_WIDTH && s->y < K2_HEIGHT;
-	unsigned	x = s->x + 32, y = s->y + 32;
-	reg[0] = on ? s->ctrl : 0;
-	reg[1] = s->addr[0];
-	reg[2] = s->addr[1];
-	reg[3] = s->addr[2];
-	reg[4] = (char)x;
-	reg[5] = (char)(x >> 8);
-	reg[6] = (char)y;
-	reg[7] = (char)(y >> 8);
-	if (on)
-		far_write(VKY_SPRITES + 8 * (unsigned)(n & 63), reg, 8);
+	// Unsigned, so anything far up or left is also too big.
+	char	ctrl = 0;
+	if (k2_shown[n] && x < K2_WIDTH + 32 && y < K2_HEIGHT + 32 && x > edge && y > edge)
+		ctrl = k2_ctrl[n];
+	s->ctrl = ctrl;
+
+	if (k2_batch)
+	{
+		if (n < k2_first)
+			k2_first = n;
+		if (n > k2_last)
+			k2_last = n;
+	}
+	else if (ctrl)
+		far_write(VKY_SPRITES + 8 * (unsigned)n, s, 8);
 	else
-		far_poke(VKY_SPRITES + 8 * (unsigned)(n & 63), 0);
+		far_poke(VKY_SPRITES + 8 * (unsigned)n, 0);
+}
+
+__noinline void sprites_flush(void)
+{
+	if (k2_first <= k2_last)
+		far_write(VKY_SPRITES + 8 * (unsigned)k2_first, k2_sprites + k2_first,
+			8 * (unsigned)(char)(k2_last - k2_first + 1));
+	k2_first = 64;
+	k2_last = 0;
+}
+
+__noinline void sprites_batch(bool on)
+{
+	sprites_flush();
+	k2_batch = on;
 }
 
 __noinline void sprite_image(char n, far_t pixels, char size)
 {
-	K2Sprite	*	s = k2_sprites + (n & 63);
-	s->ctrl = (char)((32 - size) << 2) | 1;     // 32, 24, 16, 8 are 0 to 3 in bits 5-6
+	n &= 63;
+	K2Sprite	*	s = k2_sprites + n;
+	if (!k2_placed)
+		sprite_setup();
+	k2_ctrl[n] = (char)((32 - size) << 2) | 1;  // 32, 24, 16, 8 are 0 to 3 in bits 5-6
+	k2_size[n] = size;
 	s->addr[0] = (char)pixels;
 	s->addr[1] = (char)(pixels >> 8);
 	s->addr[2] = (char)(pixels >> 16);
-	s->size = size;
 	sprite_update(n);
 }
 
 __noinline void sprite_move(char n, int x, int y)
 {
-	K2Sprite	*	s = k2_sprites + (n & 63);
-	s->x = x;
-	s->y = y;
+	n &= 63;
+	K2Sprite	*	s = k2_sprites + n;
+	if (!k2_placed)
+		sprite_setup();
+	s->x = x + 32;
+	s->y = y + 32;
 	sprite_update(n);
 }
 
 __noinline void sprite_show(char n)
 {
-	k2_sprites[n & 63].shown = true;
+	n &= 63;
+	k2_shown[n] = true;
 	sprite_update(n);
 }
 
 __noinline void sprite_hide(char n)
 {
-	k2_sprites[n & 63].shown = false;
+	n &= 63;
+	k2_shown[n] = false;
 	sprite_update(n);
 }
 
 __noinline bool sprites_touch(char a, char b)
 {
-	K2Sprite	*	s = k2_sprites + (a & 63), * t = k2_sprites + (b & 63);
-	return s->shown && t->shown &&
-		s->x < t->x + t->size && t->x < s->x + s->size &&
-		s->y < t->y + t->size && t->y < s->y + s->size;
+	a &= 63;
+	b &= 63;
+	if (!k2_shown[a] || !k2_shown[b] || !k2_ctrl[a] || !k2_ctrl[b])
+		return false;
+	// a is less than its own size before b, and less than b's size after it
+	unsigned	before = k2_size[a] - 1, both = before + k2_size[b];
+	return k2_sprites[a].x - k2_sprites[b].x + before < both &&
+		k2_sprites[a].y - k2_sprites[b].y + before < both;
 }

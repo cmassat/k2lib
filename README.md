@@ -251,6 +251,18 @@ if (sprites_touch(0, 1))
 numbers are in front. Several sprites can share one image. Move them right after
 `wait_frame()`. `examples/sprites` is a ship to steer around.
 
+With many sprites, call `sprites_batch(true)` once. From then on the calls only take
+notes, at any time in the frame, and `sprites_flush()` shows them all together:
+
+```c
+sprites_batch(true);
+while (playing) {
+    move_everything();                  // sprite_move() and the others
+    wait_frame();
+    sprites_flush();
+}
+```
+
 ## Tile maps
 
 ```c
@@ -411,7 +423,8 @@ the K2 for every key on the built-in and a PS/2 keyboard, and both joystick port
 SAM2695 were in tune by microphone, and `SONG.MP3` and a 22.05 kHz stereo WAV played
 with no late frame. Left and right have not been confirmed by ear. `examples/opl`,
 `examples/vgm` and `examples/files` also ran on the K2, see OPL3 and Files above.
-`far_copy` came later and also worked on the K2.
+`far_copy` came later and also worked on the K2, and so did `tests/spritetest.c` with
+`sprites_batch`.
 `tests/writetest.c` has run in emulation only. It writes many files, so do not run it
 on a card you care about.
 

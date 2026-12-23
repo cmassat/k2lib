@@ -216,6 +216,10 @@ void sprite_move(char n, int x, int y);     // top left; may be off the screen
 void sprite_show(char n);
 void sprite_hide(char n);
 bool sprites_touch(char a, char b);         // both shown, and squares overlap
+// While on, the calls above only take notes, and sprites_flush() shows them all at
+// once: faster for many sprites, and the game can move them at any time.
+void sprites_batch(bool on);
+void sprites_flush(void);                    // right after wait_frame()
 
 // Tile maps: 0 is in front of 1, both are in front of the bitmap and behind the
 // sprites. Tiles are 8 x 8 pixels, 64 bytes each, colour 0 see-through, 256 to a

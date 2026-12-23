@@ -99,6 +99,32 @@ int main(void)
 	sprite_move(11, -31, -31);
 	check("partly off", ok && regs(11, 0x01, K2_SPRITES + 1024, -31, -31));
 
+	sprite_image(63, K2_SPRITES, 8);
+	sprite_show(63);
+	check("never moved", regs(63, 0x61, K2_SPRITES, 0, 0) && sprites_touch(63, 11));
+	sprite_hide(63);
+
+	sprites_batch(true);
+	sprite_move(10, 50, 60);
+	sprite_hide(11);
+	sprite_image(62, K2_SPRITES, 16);
+	sprite_move(62, 200, 100);
+	sprite_show(62);
+	check("batched", regs(10, 0x01, K2_SPRITES, 100, 100) && !off(11) && off(62) &&
+		!sprites_touch(10, 11));
+	sprites_flush();
+	check("flushed", regs(10, 0x01, K2_SPRITES, 50, 60) && off(11) && off(12) && off(63) &&
+		regs(62, 0x41, K2_SPRITES, 200, 100) && regs(7, 0x01, at[3], 211, 123));
+	sprite_hide(62);
+	far_poke(0xf01900ul + 8, 0x40);             // a flush leaves the other sprites alone
+	sprites_flush();
+	check("only what changed", off(62) && far_peek(0xf01900ul + 8) == 0x40);
+	far_poke(0xf01900ul + 8, 0x41);
+	sprites_flush();
+	sprite_show(11);
+	sprites_batch(false);
+	check("batch off flushes", !off(11));
+
 	sprite_move(10, 60, 180);
 	sprite_move(11, 76, 196);
 	bitmap_frame(272, 176, 48, 40, K2_WHITE);
