@@ -52,7 +52,7 @@ void text_clear(void);
 unsigned frame_count(void);
 void wait_frame(void);
 
-// SD card files: FAT32, root directory, read-only, one file at a time.
+// SD card files: FAT32, one file at a time, in the current folder.
 // Long names work, up to 52 characters; case is ignored.
 enum K2FileError
 {
@@ -65,6 +65,11 @@ enum K2FileError
 	K2_FILE_TOO_BIG,
 	K2_FILE_NOT_OPEN,
 	K2_FILE_NOT_PICTURE,        // load_picture: wrong size
+	K2_FILE_WRITE_ERROR,
+	K2_FILE_CARD_FULL,
+	K2_FILE_BAD_NAME,           // not a name that a file can have
+	K2_FILE_LOCKED,             // read-only, or a folder
+	K2_FILE_BUSY,               // finish_file() must come first
 	K2_FILE_CARD = 0x10         // plus the step (1-9) the card stopped at
 };
 
@@ -77,6 +82,37 @@ unsigned long file_size(void);      // of the last file opened
 char file_error(void);              // K2FileError of the last failure
 // Whole file to flat RAM. Nothing is written if it is larger than max.
 bool load_file(const char * name, far_t dst, unsigned long max);
+
+// Folders. Files are opened and written in the current one, at first the main folder.
+// These calls close the open file, and end MP3 music.
+struct K2DirEntry                   // 64 bytes
+{
+	char			name[53];       // cut short if it is longer
+	char			length;
+	char			attr;           // K2_DIR_... bits
+	char			reserved;
+	unsigned long	size, cluster;
+};
+
+enum K2DirAttr
+{
+	K2_DIR_READ_ONLY = 0x01, K2_DIR_HIDDEN = 0x02, K2_DIR_SYSTEM = 0x04, K2_DIR_FOLDER = 0x10
+};
+
+bool change_dir(const char * path); // "MUSIC", "..", "/", "/MUSIC/LOUD". Fails: stays
+// The current folder's entries, as K2DirEntry, to flat RAM. Returns how many; for 0,
+// ask file_error() whether it is empty. Nothing is written if they need more than max.
+unsigned load_dir(far_t dst, unsigned long max);
+
+// Writing. Closes the open file and ends MP3 music, too. A file appears, or replaces
+// the old one of its name, only when finish_file() returns true; until then, no other
+// file can be opened.
+bool save_file(const char * name, far_t src, unsigned long len);    // all in one call
+bool create_file(const char * name);
+bool write_file(const void * src, unsigned len);
+bool write_file_far(far_t src, unsigned long len);
+bool finish_file(void);             // call it after a failed write as well
+bool delete_file(const char * name);    // not a folder
 
 // MP3 and WAV playback from the SD card through the VS1053b. Call
 // mp3_update() at least every 4 frames (15 times a second), or playback falls

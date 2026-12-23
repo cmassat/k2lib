@@ -26,10 +26,11 @@ class Fault(Exception):
 
 
 class Card:
-    """SPI side of an SDHC card backed by an image file. Read commands only:
-    anything else, a write included, is a fault."""
+    """SPI side of an SDHC card backed by an image file, which is never changed:
+    with `write`, the sectors written are kept in `log`. Without it a write is a fault."""
 
-    def __init__(self, path, bad=()):
+    def __init__(self, path, bad=(), write=False):
+        self.write, self.log, self.new, self.block = write, [], {}, None
         self.f = open(path, 'rb')
         self.bad = set(bad)
         self.out, self.cmd, self.app, self.ready = deque(), None, False, 0
@@ -37,10 +38,23 @@ class Card:
 
     def byte(self, v, selected):
         if not selected:
+            if self.block is not None:
+                raise Fault('SD card deselected inside a write')
             self.cmd = None
             self.out.clear()
             return 0xFF
         r = self.out.popleft() if self.out else 0xFF
+        if self.block is not None:          # after CMD24: idle bytes, $FE, 512 bytes, CRC
+            if self.block or v == 0xFE:
+                self.block.append(v)
+            if len(self.block) == 515:
+                bad = self.at in self.bad
+                if not bad:
+                    self.new[self.at] = bytes(self.block[1:513])
+                    self.log.append((self.at, self.new[self.at]))
+                self.out = deque([0xFF, 0xED if bad else 0xE5, *[0] * 9])
+                self.block = None
+            return r
         if self.cmd is None:
             if v & 0xC0 == 0x40:
                 self.cmd = [v]
@@ -64,13 +78,18 @@ class Card:
             reply = [0 if self.ready > 2 else 1]
         elif n == 58:
             reply = [0, 0xC0, 0xFF, 0x80, 0]
+        elif n == 24 and self.ready > 2 and self.write:
+            self.at, self.block, reply = arg, [], [0]
+        elif n == 13 and self.write:
+            reply = [0, 0]
         elif n == 17 and self.ready > 2:
             self.reads += 1
             if arg in self.bad:
                 reply = [0, 0xFF, 0x08]         # data error token
             else:
                 self.f.seek(arg * 512)
-                reply = [0, 0xFF, 0xFE, *self.f.read(512).ljust(512, b'\0'), 0x12, 0x34]
+                data = self.new.get(arg) or self.f.read(512).ljust(512, b'\0')
+                reply = [0, 0xFF, 0xFE, *data, 0x12, 0x34]
         else:
             raise Fault(f'unexpected SD command {n}')
         self.out = deque([0xFF, *reply])
@@ -314,6 +333,7 @@ def main():
     ap.add_argument('--expect', action='append', default=[])
     ap.add_argument('--reject', action='append', default=[])
     ap.add_argument('--sd', help='SD card image')
+    ap.add_argument('--writes', help='let the card be written, and keep the sectors in this file')
     ap.add_argument('--bad-sector', type=int, action='append', default=[])
     ap.add_argument('--sound', help='the VS1053b must be sent exactly this file')
     ap.add_argument('--rate', type=int, default=16000, help='its bytes per second')
@@ -332,7 +352,7 @@ def main():
 
     bus = Bus()
     if o.sd:
-        bus.card = Card(o.sd, o.bad_sector)
+        bus.card = Card(o.sd, o.bad_sector, bool(o.writes))
     events = {}
     for e in filter(None, o.input.split(',')):
         at, what, n, on = e.split(':')
@@ -373,6 +393,10 @@ def main():
     if not o.quiet:
         print(screen)
     ok = not state.startswith('FAULT')
+    if o.writes:
+        with open(o.writes, 'wb') as f:
+            for n, data in bus.card.log:
+                f.write(n.to_bytes(4, 'little') + data)
     for t in o.expect:
         if t not in screen:
             ok = False

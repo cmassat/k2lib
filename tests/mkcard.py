@@ -23,7 +23,7 @@ if os.path.exists(img):
     os.remove(img)
 with open(img, 'wb') as f:
     f.truncate(start * 512 + (40 << 20))
-subprocess.run(['mkfs.fat', '-F', '32', '-s', '1', f'--offset={start}', img],
+subprocess.run(['mkfs.fat', '-F', '32', '-s', '4' if mbr else '1', f'--offset={start}', img],
                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 if mbr:
     with open(img, 'r+b') as f:
@@ -51,7 +51,9 @@ for i in range(0, 24, 2):
 with open(img, 'r+b') as f:     # FSInfo: look for free clusters from the start
     f.seek((start + 1) * 512 + 0x1EC)
     f.write((2).to_bytes(4, 'little'))
-subprocess.run(['mmd', '-i', vol, '::Media'], check=True)
+subprocess.run(['mmd', '-i', vol, '::Media', '::Media/deep folder'], check=True)
+put('LOCKED.TXT', b'do not touch')
+subprocess.run(['mattrib', '-i', vol, '+r', '::LOCKED.TXT'], check=True)
 files = [('pollinator.pgz', 20001, 'POLLINATOR.PGZ'), ('wiznet.pgz', 1024, 'wiznet.pgz'),
          ('RUDOLPH.BLOB', 3333, 'rudolph.blob'),
          ('sam2695_blob_play.pgz', 513, 'sam2695_blob_play.pgz'),
@@ -120,3 +122,23 @@ with open(os.path.join(d, 'expect.txt'), 'w') as f:
             at = open(img, 'rb').read().index(data[:512])
             open(os.path.join(d, 'bad.txt'), 'w').write(str(at // 512))
         f.write(f'{asked}: {n} bytes, crc {binascii.crc_hqx(data, 0xFFFF):04x} ok\n')
+# The same card with only 40,000 bytes free, for tests/writetest.c.
+if not mbr:
+    full = os.path.join(d, 'full.img')
+    subprocess.run(['cp', '--sparse=always', img, full], check=True)
+    room = subprocess.run(['mdir', '-i', vol, '::'], check=True, capture_output=True, text=True).stdout
+    room = int(''.join(c for c in room.splitlines()[-2 if not room.splitlines()[-1].strip() else -1] if c.isdigit()))
+    vol = full
+    put('FILLER.BIN', bytes(room - 40000 - 40000 % 512))
+    # Where the 30th cluster of the next new file will go, for a card that fails there.
+    with open(img, 'rb') as f:
+        boot = f.read(512)
+        fat, per, length = int.from_bytes(boot[14:16], 'little'), boot[13], int.from_bytes(boot[36:40], 'little')
+        f.seek(512 + 492)
+        n, left = int.from_bytes(f.read(4), 'little'), 30
+        f.seek(fat * 512)
+        table = f.read(length * 512)
+    while left:
+        n += 1
+        left -= not any(table[n * 4:n * 4 + 4])
+    open(os.path.join(d, 'free.txt'), 'w').write(str(fat + boot[16] * length + (n - 2) * per))

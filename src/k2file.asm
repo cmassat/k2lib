@@ -1,5 +1,5 @@
 ; ------------------------------------------------------------------
-; k2file -- read-only SD card files, and MP3/WAV streaming, for k2lib.
+; k2file -- SD card files, and MP3/WAV streaming, for k2lib.
 ;
 ; init_sd() copies this module to $C000, which is free RAM in flat mode, and
 ; calls it through the jump table below. Variables are part of the image, so
@@ -9,10 +9,11 @@
 ; init_mp3(). build.sh writes the two parts to k2file.bin and k2mp3.bin.
 ;
 ; Same calling contract as k2drv.asm. Direct page $E8-$FC is private.
-; The jump table order is an ABI shared with fat/k2_file.c and audio/k2_mp3.c. Append only.
+; The jump table order is an ABI shared with fat/k2_file.c, fat/k2_write.c and
+; audio/k2_mp3.c. Append only.
 ;
 ; src/audio/vs1053b.asm is an unmodified copy from Core2Test, and
-; src/fat/*.asm from Core2Test-mmu. build.sh assembles
+; src/fat/ sdcard.asm, fat32.asm and chip.asm from Core2Test-mmu. build.sh assembles
 ; them with sd.SD_WAIT = 1 (poll BUSY for every byte). Their default, 0, is
 ; only for the 25 MHz core, which has not been released (2026-12-23).
 ; ------------------------------------------------------------------
@@ -47,6 +48,10 @@ ERR_CARD      = $10             ; + sd.stage
         jmp file_read           ; $c006
         jmp file_close          ; $c009
         jmp file_info           ; $c00c
+        jmp card_begin          ; $c00f, for fat/k2_write.c from here on
+        jmp sector_read         ; $c012
+        jmp sector_write        ; $c015
+        jmp folder_list         ; $c018
 
 ; Result: PARAM+0 = 0, or the error
 file_init
@@ -259,6 +264,7 @@ buf_left .word 0
 
         .include "fat/sdcard.asm"
         .include "fat/fat32.asm"
+        .include "fat/write.asm"
         .endsection
 
 ; ------------------------------------------------------------------

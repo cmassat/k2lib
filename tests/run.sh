@@ -37,6 +37,41 @@ file() {
     return $r
 }
 
+# KIND CARD [run_emu.py options]: run writetest.c, then check the card it leaves
+written() {
+    kind=$1 c=build/card/$2 o=$K2_OUT/$1-$(basename "$2" .img); shift 2
+    python3 tests/run_emu.py "$K2_OUT/write$kind.pgz" --quiet --sd $c --writes "$o.bin" --steps 25001 \
+        --frames 9000 --expect 'WRITETEST DONE' --reject BAD "$@" &&
+        python3 tests/checkcard.py $kind $c "$o.bin" "$o.img" || r=1
+    rm -f "$o.img"
+}
+
+write() {
+    mkdir -p "$K2_OUT"
+    for kind in test full fails cut; do
+        { echo "#define $(echo $kind | tr a-z A-Z)"; cat tests/writetest.c; } >"$K2_OUT/write$kind.c"
+        build "$K2_OUT/write$kind.c" || return 1
+    done
+    written test plain/card.img
+    written test mbr/card.img
+    written full plain/full.img
+    written cut plain/card.img
+    written fails plain/card.img --bad-sector "$(python3 -c 'print(*open("build/card/plain/free.txt"))')"
+    return $r
+}
+
+# The example: Return opens Media, the only folder; W writes a note, Backspace goes up.
+# Keys: 1 Return, 9 W, 57 Backspace, 18 D, 63 STOP.
+files_demo() {
+    build examples/files/files.c || return 1
+    emu files --steps 25001 --frames 400 --sd build/card/plain/card.img --writes "$K2_OUT/files.bin" \
+        --input 90:key:1:1,93:key:1:0,150:key:9:1,153:key:9:0 --expect 'FOLDER  /Media' --expect 'SAVED: Written by k2lib'
+    emu files --steps 25001 --frames 500 --sd build/card/plain/card.img --writes "$K2_OUT/files.bin" \
+        --input 90:key:1:1,93:key:1:0,150:key:9:1,153:key:9:0,230:key:18:1,233:key:18:0,300:key:57:1,303:key:57:0 \
+        --expect 'LOCKED.TXT' --reject 'FOLDER  /Media' --reject ERROR
+    return $r
+}
+
 # About as many instructions per frame as a 6 MHz K2 runs.
 mp3() {
     build examples/mp3/mp3.c || return 1
@@ -178,7 +213,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file mp3 mp3stop input gfx sprites tiles game midi sid opl vgm music'
+groups='base file write files_demo mp3 mp3stop input gfx sprites tiles game midi sid opl vgm music'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

@@ -31,6 +31,7 @@ struct K2ByteArgs
 
 extern bool	k2_sd_loaded;       // k2_file.c: the jump table at $C000 exists
 extern char	k2_load_error;      // k2_file.c
+extern bool	k2_writing;         // k2_file.c: between create_file and finish_file
 
 void k2_codec_open(void);       // k2.c: hear every sound source
 

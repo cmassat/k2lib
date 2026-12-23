@@ -8,6 +8,7 @@ static const char k2_file_module[] = {
 
 bool		k2_sd_loaded;       // the jump table at $C000 exists
 char		k2_load_error;
+bool		k2_writing;
 
 static __noinline void sd_start(void)	{ __asm volatile { jsr 0xc000 } }
 
@@ -15,6 +16,7 @@ bool init_sd(void)
 {
 	init_flat_mem();
 	k2_load_error = 0;
+	k2_writing = false;
 	far_write(0xc000ul, k2_file_module, sizeof(k2_file_module));
 	k2_sd_loaded = true;
 	sd_start();
@@ -23,8 +25,8 @@ bool init_sd(void)
 
 __noinline bool open_file(const char * name)
 {
-	k2_load_error = 0;
-	if (!k2_sd_loaded)
+	k2_load_error = k2_writing ? K2_FILE_BUSY : 0;
+	if (!k2_sd_loaded || k2_writing)
 		return false;
 	fargs.addr = (unsigned)name;
 	DRIVER_READS(name);

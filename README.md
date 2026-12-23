@@ -36,7 +36,7 @@ the compiler. What it gets is access to the whole machine.
 | `src/audio/` | `k2_psg.c`, `k2_sid.c`, `k2_midi.c` (SAM2695), `k2_opl.c` (OPL3), `k2_mp3.c` and its 65816 driver |
 | `src/gfx/` | `k2_gfx.c` (bitmap), `k2_sprite.c`, `k2_tile.c` |
 | `src/input/` | `k2_input.c`: keyboards and joysticks |
-| `src/fat/` | `k2_file.c` and the 65816 SD card and FAT32 drivers |
+| `src/fat/` | `k2_file.c` (reading), `k2_write.c` (folders, writing) and the 65816 SD card and FAT32 drivers |
 | `src/k2file.asm` | 65816: joins the SD card and MP3 drivers to the C code |
 
 ## Use it in your own program
@@ -97,7 +97,7 @@ Then add what the program needs:
 | To get | Start with | Every frame |
 | --- | --- | --- |
 | Graphics, sprites, tile maps | `init_bitmap()` | move or scroll things |
-| Files from the SD card | `init_sd()` | |
+| Files and folders on the SD card | `init_sd()` | |
 | MP3 music | `init_sd()`, `init_mp3()`, `stream_mp3()` | `mp3_update()` |
 | PSG sound effects | `init_psg()`, `psg_play()` | `psg_update()` |
 | SID | `init_sid()`, `sid_voice()`, `sid_note()` | |
@@ -130,11 +130,51 @@ if (open_file("notes.txt")) {                      // or piece by piece
 }
 ```
 
-FAT32, read-only, root directory only, one file open at a time, names up to 52
-characters. `init_sd` copies a 7 KB module to `$C000`; only programs that call it
-carry that code. `src/fat/` holds unmodified copies of the Core2Test-mmu drivers.
+FAT32, one file open at a time, names up to 52 characters. `init_sd` copies a 7 KB
+module to `$C000`; only programs that call it carry that code. In `src/fat/`,
+`chip.asm`, `sdcard.asm` and `fat32.asm` are unmodified copies of the Core2Test-mmu drivers.
 They are built with `sd.SD_WAIT=1`, for the released core. The drivers' own
 default is for the unreleased 25 MHz core and fails here with error `19`.
+
+### Folders
+
+```c
+struct K2DirEntry e;
+if (change_dir("MUSIC")) {                         // also "..", "/" and "/MUSIC/LOUD"
+    unsigned n = load_dir(0x060000, 0x10000);      // 64 bytes for each entry
+    for (unsigned i = 0; i < n; i++) {
+        far_read(&e, 0x060000 + i * 64ul, 64);
+        printf("%s %lu\n", e.name, e.size);        // e.attr & K2_DIR_FOLDER: a folder
+    }
+}
+```
+
+Every other call uses the current folder, and takes a plain name without a path.
+
+### Writing
+
+```c
+save_file("SCORES.DAT", 0x060000, 512);            // from flat RAM, in one call
+
+if (create_file("log.txt")) {                      // or piece by piece
+    write_file("hello\n", 6);
+    if (!finish_file())                            // nothing is saved until this
+        printf("error %d\n", file_error());
+}
+delete_file("old.txt");
+```
+
+- **Safe replacing:** the old file stays whole until `finish_file` or `save_file` has
+  written all of the new one. So the card needs room for both. If the power goes
+  while writing, some space can stay in use; a disk check on a PC frees it.
+- **One at a time:** until `finish_file`, other file calls fail with `K2_FILE_BUSY`.
+- **Music:** folder and writing calls end MP3 and WAV playback, which reads the card too.
+- **Not there:** appending, making or deleting folders, renaming. Files are dated
+  2026-01-01, because the K2's clock is not read.
+
+`examples/files` browses the card. On a K2 it went in and out of folders, and saved and
+deleted a note. The rest is tested on card images, with `fsck.fat` and with the power cut after every write.
+**Back up a card before you try your own writing code.**
 
 ## MP3 and WAV
 
