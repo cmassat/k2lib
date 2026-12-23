@@ -12,7 +12,7 @@ the program, does what C cannot: native mode, 24-bit memory, interrupts, text.
 sound was confirmed on the K2 by ear and microphone. `examples/input` passed on
 the K2 for every key on the built-in and a PS/2 keyboard, and both joystick ports
 (PS/2 Shift and number pad characters: emulation only).
-`tests/gfxtest.c`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
+`tests/gfxtest.c`, `tests/spritetest.c`, `examples/sprites`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
 `hello.pgz` also starts from the SD card. WAV playback is untested.
 
 ## Build and run
@@ -119,6 +119,21 @@ Only fills use it, because Core2Test's `dma_probe` found that long copies go
 wrong. Colour 0 is transparent in hardware, so `set_palette(0, ...)` also sets
 the background. See `examples/picture`.
 
+## Sprites
+
+```c
+far_write(K2_SPRITES, art, 256);        // 16 x 16 pixels, colour 0 see-through
+sprite_image(0, K2_SPRITES, 16);        // sprite 0 uses it
+sprite_move(0, 100, 60);
+sprite_show(0);
+if (sprites_touch(0, 1))
+    pick_up();
+```
+
+64 sprites of 8, 16, 24 or 32 pixels, in bitmap coordinates and colours. Lower
+numbers are in front. Several sprites can share one image. Move them right after
+`wait_frame()`. `examples/sprites` is a ship to steer around.
+
 `k2_reset()` leaves a program by restarting the K2, which brings back BASIC.
 
 ## Memory
@@ -137,6 +152,7 @@ the background. See `examples/picture`.
 | `$E000-$FFFF` | RAM copy of flash, with the native vectors |
 | `$010000-$011FFF` | scratch during `init_flat_mem` only |
 | `$040000-$052BFF` | bitmap, once `init_bitmap` or `show_bitmap` is called |
+| `$060000-$0FFFFF` | free; `K2_SPRITES` is `$060000` |
 | `$100000-$107580` | text and colour planes |
 
 ## Rules

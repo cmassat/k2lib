@@ -233,6 +233,24 @@ def load(bus, path):
     return start
 
 
+def draw(bus, path):
+    """Assumes sprite 0 is in front and that the sprite origin is 32, 32"""
+    from PIL import Image
+    pix = bytearray(bus.ram[0x40000:0x52C00])
+    for n in reversed(range(64)):
+        r = bus.io[0x1900 + 8 * n:0x1908 + 8 * n]
+        size = 32 - 8 * (r[0] >> 5 & 3)
+        at, x, y = (int.from_bytes(r[a:b], 'little') for a, b in ((1, 4), (4, 6), (6, 8)))
+        for k in range(size * size if r[0] & 1 else 0):
+            px, py = x - 32 + k % size, y - 32 + k // size
+            if 0 <= px < 320 and 0 <= py < 240 and bus.ram[at + k]:
+                pix[py * 320 + px] = bus.ram[at + k]
+    im = Image.frombytes('P', (320, 240), bytes(pix))
+    im.putpalette(b''.join(bytes(bus.io[a + 2:a - 1 if a else None:-1])
+                           for a in range(0x3000, 0x3400, 4)))
+    im.save(path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('pgz')
@@ -248,6 +266,7 @@ def main():
     ap.add_argument('--input', default='', help='FRAME:key|joy|ps2:N:0|1, comma separated')
     ap.add_argument('--picture', help='must end showing exactly this .k2p file')
     ap.add_argument('--save', help='write the bitmap and its colours to this .k2p file')
+    ap.add_argument('--png', help='draw the bitmap and sprites as an image (needs Pillow)')
     ap.add_argument('--quiet', action='store_true')
     o = ap.parse_args()
 
@@ -321,6 +340,8 @@ def main():
     shown = bytes(bus.io[0x3000:0x3400] + bus.ram[0x40000:0x52C00])
     if o.save:
         open(o.save, 'wb').write(shown)
+    if o.png:
+        draw(bus, o.png)
     if o.picture:
         if shown != open(o.picture, 'rb').read():
             ok = False
@@ -328,7 +349,7 @@ def main():
         if bus.io[0x100D:0x1010] != shown[:3]:
             ok = False
             print('background is not colour 0')
-        if bus.io[0x1000] != 0x0C or bus.io[0x1300] or bus.io[0x1001] & 0xC1 \
+        if bus.io[0x1000] != 0x2C or bus.io[0x1300] or bus.io[0x1001] & 0xC1 \
                 or bytes(bus.io[0x1100:0x1104]) != b'\x01\x00\x00\x04' or bus.io[0x1002] & 15:
             ok = False
             print('bitmap mode registers are wrong')

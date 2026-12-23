@@ -45,6 +45,15 @@ mp3() {
     return $r
 }
 
+sprites() {
+    build tests/spritetest.c && build examples/sprites/sprites.c || return 1
+    emu spritetest --steps 25001 --frames 1200 --expect 'SPRITETEST PASSED' --reject BAD
+    # Right through four coins, then STOP; the demo prints its score on the way out.
+    emu sprites --steps 25001 --frames 400 --input 60:joy:3:1,130:joy:3:0,140:key:63:1 \
+        --expect 'COINS: 4'
+    return $r
+}
+
 # The test song is 4 s long, so play 1 s at a time here.
 mp3stop() {
     mkdir -p "$K2_OUT"
@@ -91,7 +100,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file mp3 mp3stop input gfx'
+groups='base file mp3 mp3stop input gfx sprites'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do
