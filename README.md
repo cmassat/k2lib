@@ -1,0 +1,141 @@
+# k2lib
+
+C for the Wildbits / Foenix **F256K2 (Core2x, 65816)** with an unmodified
+[oscar64](https://github.com/drmortalwombat/oscar64). The compiler produces
+ordinary 8-bit code. A small 65816 driver, assembled by 64tass and embedded in
+the program, does what C cannot: native mode, 24-bit memory, interrupts, text.
+
+**Status (2026-12-23):** loaded over the debug port, these run on a K2: `hello`,
+`examples/mp3`, `tests/filetest.c` and `tests/mp3stop.c` at `-O2`, and
+`tests/selftest.c` at `-O0` to `-O3`. All pass in emulation at `-O0` to `-O3`
+(`tests/run.sh`), which checks the bytes sent to the VS1053b; the
+sound was confirmed on the K2 by ear and microphone. `examples/input` passed on
+the K2 for every key on the built-in and a PS/2 keyboard, and both joystick ports
+(PS/2 Shift and number pad characters: emulation only).
+WAV playback and starting a program from the SD card are untested.
+
+## Build and run
+
+```sh
+make -C ../../oscar64/make compiler      # once
+./build.sh                               # examples/hello -> build/hello.pgz
+./build.sh -O3 path/to/program.c         # -O0 to -O3, default -O2
+./deploy.sh /dev/ttyUSB2                 # upload build/hello.pgz to RAM and run
+./deploy.sh program /dev/ttyUSB2
+./tests/run.sh                           # self test in the emulator
+```
+
+Set `OSCAR64` if the compiler is elsewhere. `deploy.sh` uses
+`../Core2Test/tools`, and leaves the board on the RAM boot LUT.
+
+```c
+#include <k2.h>
+
+int main(void)
+{
+    init_native_mode();
+    init_flat_mem();
+    init_text();
+    puts("HELLO, WILDBITS K2!");
+    return 0;
+}
+```
+
+`include/k2.h` lists every call. Each `init_` call runs the earlier ones if needed.
+
+## Files
+
+```c
+char buf[256];
+if (!init_sd())
+    printf("card error %02x\n", file_error());
+if (load_file("picture.bin", 0x080000, 0x40000))   // whole file to flat RAM
+    printf("%lu bytes\n", file_size());
+if (open_file("notes.txt")) {                      // or piece by piece
+    unsigned n;
+    while ((n = read_file(buf, sizeof(buf))) > 0)
+        use(buf, n);
+    close_file();
+}
+```
+
+FAT32, read-only, root directory only, one file open at a time, names up to 52
+characters. `init_sd` copies a 7 KB module to `$C000`; only programs that call it
+carry that code. `src/fat/` holds unmodified copies of the Core2Test-mmu drivers.
+They are built with `sd.SD_WAIT=1`, for the released core. The drivers' own
+default is for the unreleased 25 MHz core and fails here with error `19`.
+
+## MP3 and WAV
+
+```c
+if (init_sd() && init_mp3() && stream_mp3("song.mp3"))
+    while (mp3_update()) {      // false at the end of the file
+        // your frame's work
+        wait_frame();
+    }
+```
+
+`mp3_update` feeds the VS1053b what the elapsed frames need, so call it at least
+every 4 frames. The rate comes from the file's header; 128 kbps is assumed if
+none is found. `stop_mp3` ends playback early, and so does opening another file.
+`init_mp3` copies a 3 KB module to `$0200`. See `examples/mp3`.
+`src/audio/vs1053b.asm` is an unmodified copy from Core2Test.
+
+## Keyboard and joystick
+
+```c
+init_input();
+for (;;) {
+    input_update();                 // once per frame
+    char c = key_get();             // typed: ASCII or K2_CH_..., 0 if none
+    if (key_down(K2_KEY_W) || (joy_state(0) & K2_JOY_UP))   // held
+        move_up();
+    wait_frame();
+}
+```
+
+The built-in keyboard (core 02020112 or newer) and a PS/2 keyboard both work, at
+the same time. PS/2 means scan code set 2 and a US layout; its number pad types
+characters only, as if Num Lock is on, and its lock lights stay off. Plug it in
+before turning the K2 on. `examples/input` lights up each key as it is pressed.
+
+## Memory
+
+| Address | Use |
+| --- | --- |
+| `$0022-$00BF` | oscar64 registers |
+| `$00C0-$00DF` | `__zeropage` variables |
+| `$00E0-$00E7` | driver arguments |
+| `$00E8-$00FC` | file and MP3 modules |
+| `$0200-$0FFF` | `init_mp3` puts the MP3 module here |
+| up to `$1FFF` | native stack, growing down |
+| `$2000-$3FFF` | driver (jump table at `$2000`) |
+| `$4000-$BFFF` | program, variables, heap, C stack |
+| `$C000-$DFFF` | RAM once flat memory is on; `init_sd` puts the file module here |
+| `$E000-$FFFF` | RAM copy of flash, with the native vectors |
+| `$010000-$011FFF` | scratch during `init_flat_mem` only |
+| `$100000-$107580` | text and colour planes |
+
+## Rules
+
+- **Hardware registers:** use `io_read` / `io_write`. In flat mode `$Dxxx` is RAM.
+- **Beyond 64 KB:** use the `far_` calls. C pointers are 16-bit.
+- **Bank switching is gone.** With flat RAM on, bank 0 ignores the MMU slots.
+- **No kernel** after `init_flat_mem`: the library owns the interrupts.
+- **Do not use** oscar64's `conio.h`, `getchar`/`gets`/`scanf`, file functions
+  or `clock()`. They call C64 or X16 ROM. Use `open_file` and friends. `printf`, `puts`, `putchar` and
+  `exit` are redirected; `printf` is limited to 511 characters per call.
+- **No `-Os`, and no `#pragma optimize(size)`.** That code relies on 6502 address
+  wraparound, which a native-mode 65816 does not do. `build.sh` refuses `-Os` and
+  scans every build for the pattern (`tools/check816.py`).
+
+## Adding a driver call
+
+1. Append a `jmp` to the table in `src/k2drv.asm`; never reorder it.
+2. Return with 8-bit A/X/Y, `D = 0`, `DBR = 0`.
+3. Add the wrapper in `include/k2.c`. If the driver touches memory through a
+   caller's pointer, use `DRIVER_READS` / `DRIVER_WRITES`. Without them the
+   compiler keeps stale copies of the caller's variables.
+
+`tests/run_autotest.py` runs an oscar64 autotest in native mode, to recheck
+the compiler after an update.

@@ -1,0 +1,158 @@
+// k2lib -- F256K2 (Core2x, 65816) library for oscar64. See README.md.
+#ifndef K2_H
+#define K2_H
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdarg.h>
+
+// Memory layout. $1F00-$1FFF is the top of the native stack, $2000-$3FFF the
+// driver. The program stops at $C000: until init_flat_mem() runs,
+// $C000-$DFFF is I/O and startup would clear variables into it.
+#pragma section(k2drv, 0)
+#pragma region(k2drv, 0x2000, 0x4000, , , {k2drv})
+#pragma section(startup, 0)
+#pragma region(startup, 0x4000, 0x4080, , , {startup})
+#pragma region(main, 0x4080, 0xc000, , , {code, data, bss, heap, stack})
+#pragma region(zeropage, 0x00c0, 0x00e0, , , {zeropage})
+
+typedef unsigned long far_t;        // 24-bit address
+
+enum K2Color
+{
+	K2_BLACK, K2_CYAN, K2_ORANGE, K2_WHITE, K2_RED,
+	K2_GREEN, K2_YELLOW, K2_BLUE, K2_GREY, K2_NAVY
+};
+
+// Setup. Each call performs the ones before it if they have not run yet.
+void init_native_mode(void);        // 65816 native mode, larger stack
+void init_flat_mem(void);           // 24-bit RAM and I/O, frame interrupt
+void init_text(void);               // 80 x 60 text screen, cleared
+
+// Flat memory. Needs init_flat_mem().
+void far_read(void * dst, far_t src, unsigned len);
+void far_write(far_t dst, const void * src, unsigned len);
+void far_fill(far_t dst, char value, unsigned len);
+char far_peek(far_t addr);
+void far_poke(far_t addr, char value);
+
+// I/O registers by their documented $C000-$DFFF address and I/O page (0-7).
+// Never use a C pointer for these: in flat mode $C000-$DFFF is RAM.
+char io_read(char page, unsigned addr);
+void io_write(char page, unsigned addr, char value);
+
+// Text. Needs init_text().
+void text_char(char c);
+void text_print(const char * str);
+void text_goto(char x, char y);
+void text_color(char fg, char bg);
+void text_clear(void);
+
+// 60 Hz frame counter, started by init_flat_mem().
+unsigned frame_count(void);
+void wait_frame(void);
+
+// SD card files: FAT32, root directory, read-only, one file at a time.
+// Long names work, up to 52 characters; case is ignored.
+enum K2FileError
+{
+	K2_FILE_OK,
+	K2_FILE_NO_CARD_DATA,       // sector 0 could not be read
+	K2_FILE_NO_VOLUME_DATA,     // the volume's first sector could not be read
+	K2_FILE_NOT_FAT32,
+	K2_FILE_NOT_FOUND = 5,
+	K2_FILE_READ_ERROR,
+	K2_FILE_TOO_BIG,
+	K2_FILE_NOT_OPEN,
+	K2_FILE_CARD = 0x10         // plus the step (1-9) the card stopped at
+};
+
+bool init_sd(void);                 // copies the file module to $C000
+bool open_file(const char * name);  // closes the file already open, if any
+unsigned read_file(void * dst, unsigned len);
+unsigned long read_file_far(far_t dst, unsigned long len);
+void close_file(void);
+unsigned long file_size(void);      // of the last file opened
+char file_error(void);              // K2FileError of the last failure
+// Whole file to flat RAM. Nothing is written if it is larger than max.
+bool load_file(const char * name, far_t dst, unsigned long max);
+
+// MP3 and WAV playback from the SD card through the VS1053b. Call
+// mp3_update() at least every 4 frames (15 times a second), or playback falls
+// behind. Playing uses the one open file: open_file() or load_file() ends it.
+bool init_mp3(void);                // needs init_sd(); module goes to $0200
+bool stream_mp3(const char * name); // start; false: see file_error, mp3_error
+bool mp3_update(void);              // true until the end of the file
+void stop_mp3(void);
+// 0 none, 1 codec, 2 chip busy, 3 FIFO stayed full, 4 FIFO stuck, 5 card read
+char mp3_error(void);
+
+// Built-in keyboard, PS/2 keyboard (US layout) and joysticks; both keyboards
+// work at once. Call input_update() once per frame. Needs init_flat_mem() and
+// core 02020112 or newer.
+void init_input(void);
+void input_update(void);
+
+// Next key typed, or 0: ASCII with Shift, Caps Lock and Ctrl applied (Ctrl-A
+// is 1), or one of these. Keys do not repeat; use key_down() for that.
+char key_get(void);
+enum K2KeyCode
+{
+	K2_CH_BACKSPACE = 8, K2_CH_TAB = 9, K2_CH_RETURN = 13, K2_CH_STOP = 27,
+	K2_CH_DELETE = 127,
+	K2_CH_UP = 0x80, K2_CH_DOWN, K2_CH_LEFT, K2_CH_RIGHT, K2_CH_HOME,
+	K2_CH_F1, K2_CH_F2, K2_CH_F3, K2_CH_F4,     // even ones with Shift
+	K2_CH_F5, K2_CH_F6, K2_CH_F7, K2_CH_F8
+};
+
+// Is a key held right now? For games. Several can be held at once.
+bool key_down(char key);
+enum K2Key
+{
+	K2_KEY_DELETE, K2_KEY_RETURN, K2_KEY_LEFT, K2_KEY_F7,
+	K2_KEY_F1, K2_KEY_F3, K2_KEY_F5, K2_KEY_UP,
+	K2_KEY_3, K2_KEY_W, K2_KEY_A, K2_KEY_4,
+	K2_KEY_Z, K2_KEY_S, K2_KEY_E, K2_KEY_LSHIFT,
+	K2_KEY_5, K2_KEY_R, K2_KEY_D, K2_KEY_6,
+	K2_KEY_C, K2_KEY_F, K2_KEY_T, K2_KEY_X,
+	K2_KEY_7, K2_KEY_Y, K2_KEY_G, K2_KEY_8,
+	K2_KEY_B, K2_KEY_H, K2_KEY_U, K2_KEY_V,
+	K2_KEY_9, K2_KEY_I, K2_KEY_J, K2_KEY_0,
+	K2_KEY_M, K2_KEY_K, K2_KEY_O, K2_KEY_N,
+	K2_KEY_MINUS, K2_KEY_P, K2_KEY_L, K2_KEY_CAPS,
+	K2_KEY_PERIOD, K2_KEY_SEMICOLON, K2_KEY_LBRACKET, K2_KEY_COMMA,
+	K2_KEY_EQUALS, K2_KEY_RBRACKET, K2_KEY_QUOTE, K2_KEY_HOME,
+	K2_KEY_RSHIFT, K2_KEY_ALT, K2_KEY_TAB, K2_KEY_SLASH,
+	K2_KEY_1, K2_KEY_BACKSPACE, K2_KEY_CTRL, K2_KEY_2,
+	K2_KEY_SPACE, K2_KEY_FOENIX, K2_KEY_Q, K2_KEY_STOP,
+	K2_KEY_DOWN, K2_KEY_RIGHT,
+	// PS/2 keyboard only
+	K2_KEY_BACKSLASH, K2_KEY_GRAVE,
+	K2_KEY_F2, K2_KEY_F4, K2_KEY_F6, K2_KEY_F8,
+	K2_KEY_COUNT
+};
+
+// Joystick port 0 or 1 as of the last input_update(); a set bit is pressed.
+char joy_state(char port);
+enum K2Joy
+{
+	K2_JOY_UP = 1, K2_JOY_DOWN = 2, K2_JOY_LEFT = 4, K2_JOY_RIGHT = 8,
+	K2_JOY_BUTTON0 = 16, K2_JOY_BUTTON1 = 32, K2_JOY_BUTTON2 = 64
+};
+
+void k2_halt(void);
+
+// Formatted output, at most 511 characters per call (not checked).
+void k2_printf(const char * fmt, ...);
+void k2_puts(const char * str);
+
+// The stock versions call a C64 ROM or reset the stack pointer to page 0.
+#define printf	k2_printf
+#define puts	k2_puts
+#define putchar	text_char
+#define exit(n)	k2_halt()
+#define abort()	k2_halt()
+
+#pragma compile("k2.c")
+
+#endif

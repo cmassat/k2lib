@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Run a k2lib PGZ on the 65816 core from ../smw and print its text screen.
+
+  run_emu.py program.pgz [--frames N] [--expect TEXT]... [--reject TEXT]...
+
+Models only what k2lib relies on: SRAM_EN, MOVE_IO, flash at $E000, the I/O
+pages, and the start-of-frame interrupt. Any access that depends on a mode the
+program has not switched on is an error. It is not a K2: no video, no timing.
+"""
+import argparse
+from collections import deque
+import os
+import random
+import sys
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.environ.get('K2_CPU_DIR', os.path.join(HERE, '../../smw/tools/emu')))
+import cpu65816  # noqa: E402
+
+TEXT, COLOR = 0x100000, 0x105000
+
+
+class Fault(Exception):
+    pass
+
+
+class Card:
+    """SPI side of an SDHC card backed by an image file. Read commands only:
+    anything else, a write included, is a fault."""
+
+    def __init__(self, path, bad=()):
+        self.f = open(path, 'rb')
+        self.bad = set(bad)
+        self.out, self.cmd, self.app, self.ready = deque(), None, False, 0
+        self.reads = 0
+
+    def byte(self, v, selected):
+        if not selected:
+            self.cmd = None
+            self.out.clear()
+            return 0xFF
+        r = self.out.popleft() if self.out else 0xFF
+        if self.cmd is None:
+            if v & 0xC0 == 0x40:
+                self.cmd = [v]
+        else:
+            self.cmd.append(v)
+            if len(self.cmd) == 6:
+                self.run(self.cmd[0] & 63, int.from_bytes(bytes(self.cmd[1:5]), 'big'))
+                self.cmd = None
+        return r
+
+    def run(self, n, arg):
+        app, self.app = self.app, False
+        if n == 0:
+            self.ready, reply = 0, [1]
+        elif n == 8:
+            reply = [1, 0, 0, 1, arg & 0xFF]
+        elif n == 55:
+            self.app, reply = True, [0 if self.ready > 2 else 1]
+        elif n == 41 and app:
+            self.ready += 1
+            reply = [0 if self.ready > 2 else 1]
+        elif n == 58:
+            reply = [0, 0xC0, 0xFF, 0x80, 0]
+        elif n == 17 and self.ready > 2:
+            self.reads += 1
+            if arg in self.bad:
+                reply = [0, 0xFF, 0x08]         # data error token
+            else:
+                self.f.seek(arg * 512)
+                reply = [0, 0xFF, 0xFE, *self.f.read(512).ljust(512, b'\0'), 0x12, 0x34]
+        else:
+            raise Fault(f'unexpected SD command {n}')
+        self.out = deque([0xFF, *reply])
+
+
+class Bus:
+    """The VS1053b is a sink: always ready, FIFO always empty. `sound` logs
+    (frame, byte) for everything sent to it."""
+    card = None
+    frame = 0
+    spi = 0xFF
+
+    def __init__(self):
+        rng = random.Random(816)
+        # Power-on RAM is not zero; do not let a program rely on it.
+        self.ram = bytearray(rng.randbytes(0x200000))
+        self.io = bytearray(rng.randbytes(0x10000))
+        self.flash = bytearray(rng.randbytes(0x2000))
+        self.mem_ctrl = self.io_ctrl = 0
+        self.io[0x166C:0x1670] = b'\xff' * 4
+        self.io[0x1660:0x1664] = b'\xff' * 4
+        self.io[0x16A7] = 0x11
+        self.pc = 0
+        self.sound = []
+        self.ps2 = deque([0x1C, 0x1C])  # left over from before the program ran
+        self.keys, self.matrix = deque(), bytearray(row << 4 if not n else 0
+                                                    for row in range(8) for n in range(2))
+        self.io[0x1C00] = self.io[0x1C01] = 0xFF
+
+    def input(self, what, n, on):
+        """key N up/down (K2Key numbers), or joystick port bit N (8+ = port 1)"""
+        if what == 'ps2':               # N is a raw byte from the keyboard
+            self.ps2.append(n)
+            return
+        if what == 'joy':
+            reg, bit = 0x1C00 + (n >> 3), 1 << (n & 7)
+            self.io[reg] = self.io[reg] & ~bit | (0 if on else bit)
+            return
+        at, bit = {64: (0, 1), 65: (12, 1)}.get(n, (n // 8 * 2 + 1, 1 << n % 8))
+        self.matrix[at] = self.matrix[at] & ~bit | (bit if on else 0)
+        self.keys.extend(self.matrix)
+
+    def where(self, a):
+        flat, moved = self.mem_ctrl & 8, self.io_ctrl & 0x10
+        bank = a >> 16
+        if bank == 0:
+            if 0xC000 <= a < 0xE000 and not moved and not self.io_ctrl & 4:
+                page = (self.io_ctrl & 3) | (self.io_ctrl >> 1 & 4)
+                return self.io, page * 0x2000 + (a & 0x1FFF)
+            if a >= 0xE000 and not flat:
+                return self.flash, a & 0x1FFF
+            return self.ram, a
+        if not flat:
+            raise Fault(f'${a:06X} used before SRAM_EN')
+        if bank == 0xF0:
+            if not moved:
+                raise Fault(f'${a:06X} used before MOVE_IO')
+            return self.io, a & 0xFFFF
+        if a < len(self.ram):
+            return self.ram, a
+        raise Fault(f'${a:06X} is not mapped')
+
+    def read8(self, a):
+        if a == 0:
+            return self.mem_ctrl
+        if a == 1:
+            return self.io_ctrl
+        m, i = self.where(a)
+        if m is self.io and i in (0x1D00, 0x1D01):
+            return self.spi if i & 1 else self.io[i] & 0x7F
+        if m is self.io and i == 0x1644:
+            return 0xFE | (not self.ps2)
+        if m is self.io and i == 0x1642:
+            if not self.ps2:
+                raise Fault('PS/2 FIFO read while empty')
+            return self.ps2.popleft()
+        if m is self.io and i == 0x1DC1:
+            return 0xFE | (not self.keys)
+        if m is self.io and i == 0x1DC0:
+            if not self.keys:
+                raise Fault('keyboard FIFO read while empty')
+            return self.keys.popleft()
+        if m is self.io and i in (0x1622, 0x1700, 0x1704, 0x1705):
+            return 0
+        return m[i]
+
+    def write8(self, a, v):
+        v &= 0xFF
+        if a == 0:
+            self.mem_ctrl = v
+            return
+        if a == 1:
+            self.io_ctrl = v
+            return
+        if a < 0x10 and not (self.mem_ctrl & 0x80 and a in (3, 15)):
+            raise Fault(f'stray write to MMU register ${a:04X}')
+        if 0x2000 <= a < 0x2033:
+            raise Fault(f'write into the driver jump table at ${a:04X}')
+        m, i = self.where(a)
+        if m is self.flash:
+            raise Fault(f'write to flash at ${a:04X}')
+        if m is self.io and 0x1660 <= i < 0x1664:
+            m[i] &= ~v & 0xFF           # write 1 to clear
+            return
+        if m is self.io and i == 0x1D01:
+            self.spi = self.card.byte(v, self.io[0x1D00] & 1) if self.card else 0xFF
+            return
+        if m is self.io and i == 0x1640 and v & 0x10:
+            self.ps2.clear()
+        if m is self.io and i == 0x1707:
+            self.sound.append((self.frame, v))
+        m[i] = v
+
+
+ZPX = {op for op, (mn, mode) in cpu65816.OPS.items() if mode == 'dpx'}
+ZPY = {op for op, (mn, mode) in cpu65816.OPS.items() if mode == 'dpy'}
+ABSX = {op for op, (mn, mode) in cpu65816.OPS.items() if mode == 'absx'}
+ABSY = {op for op, (mn, mode) in cpu65816.OPS.items() if mode == 'absy'}
+DIY = {op for op, (mn, mode) in cpu65816.OPS.items() if mode == 'diy'}
+
+
+def check_wrap(cpu, m):
+    """Compiled code that would wrap on a 6502 does something else here."""
+    op, lo = m[cpu.pc], m[cpu.pc + 1]
+    if op in ZPX and lo + cpu.x > 0xFF or op in ZPY and lo + cpu.y > 0xFF:
+        raise Fault('zero page index wraps')
+    word = lo | m[(cpu.pc + 2) & 0xFFFF] << 8
+    if op in ABSX and word + cpu.x > 0xFFFF or op in ABSY and word + cpu.y > 0xFFFF:
+        raise Fault('absolute index wraps')
+    if op in DIY and (m[lo] | m[(lo + 1) & 0xFF] << 8) + cpu.y > 0xFFFF:
+        raise Fault('indirect index wraps')
+
+
+def load(bus, path):
+    d = open(path, 'rb').read()
+    assert d[:1] == b'Z', 'not a PGZ'
+    p, start = 1, None
+    while p < len(d):
+        a, n = (int.from_bytes(d[p + k:p + k + 3], 'little') for k in (0, 3))
+        p += 6
+        if n == 0:
+            start = a
+        bus.ram[a:a + n] = d[p:p + n]
+        p += n
+    return start
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('pgz')
+    ap.add_argument('--frames', type=int, default=400)
+    ap.add_argument('--steps', type=int, default=3001, help='instructions per frame')
+    ap.add_argument('--native-entry', action='store_true', help='enter in native 16-bit mode')
+    ap.add_argument('--expect', action='append', default=[])
+    ap.add_argument('--reject', action='append', default=[])
+    ap.add_argument('--sd', help='SD card image')
+    ap.add_argument('--bad-sector', type=int, action='append', default=[])
+    ap.add_argument('--sound', help='the VS1053b must be sent exactly this file')
+    ap.add_argument('--rate', type=int, default=16000, help='its bytes per second')
+    ap.add_argument('--input', default='', help='FRAME:key|joy|ps2:N:0|1, comma separated')
+    ap.add_argument('--quiet', action='store_true')
+    o = ap.parse_args()
+
+    bus = Bus()
+    if o.sd:
+        bus.card = Card(o.sd, o.bad_sector)
+    events = {}
+    for e in filter(None, o.input.split(',')):
+        at, what, n, on = e.split(':')
+        events.setdefault(int(at), []).append((what, int(n), int(on)))
+    cpu = cpu65816.CPU(bus)
+    cpu.pc = load(bus, o.pgz)
+    cpu.s = 0x01F3
+    if o.native_entry:
+        cpu.e, cpu.d, cpu.s = 0, 0x1234, 0x5678
+        cpu.set_p(0x04)
+    state, frame, low, irqs = 'ran out of frames', 0, 0xFFFF, 0
+    try:
+        while frame < o.frames:
+            pc = cpu.pc
+            if 0x4000 <= pc < 0xC000:
+                check_wrap(cpu, bus.ram)
+            cpu.step()
+            if cpu.s >= 0x1000:
+                low = min(low, cpu.s)
+            if cpu.pc == pc and bus.ram[pc] == 0x80:
+                state = 'halted'
+                break
+            if cpu.count % o.steps == 0:
+                frame += 1
+                bus.frame = frame
+                for what, n, on in events.get(frame, ()):
+                    bus.input(what, n, on)
+                bus.io[0x1660] |= 1
+            if not cpu.e and not cpu.p & 4 and bus.io[0x1660] & ~bus.io[0x166C] & 0xFF:
+                irqs += 1
+                cpu.interrupt(bus.ram[0xFFEE] | bus.ram[0xFFEF] << 8)
+    except (Fault, cpu65816.CPUError) as e:
+        state = f'FAULT at ${cpu.pbr:02X}:{cpu.pc:04X}: {e}'
+
+    rows = [''.join(chr(c) if 32 <= c < 127 else '?' for c in
+                    bus.ram[TEXT + r * 160:TEXT + r * 160 + 160:2]).rstrip() for r in range(60)]
+    screen = '\n'.join(rows).rstrip()
+    if not o.quiet:
+        print(screen)
+    ok = not state.startswith('FAULT')
+    for t in o.expect:
+        if t not in screen:
+            ok = False
+            print('missing:', t)
+    for t in o.reject:
+        if t in screen:
+            ok = False
+            print('unwanted:', t)
+    if o.sound:
+        want = open(o.sound, 'rb').read()
+        if bytes(v for _, v in bus.sound) != want:
+            ok = False
+            print(f'sound data differs: {len(bus.sound)} bytes sent, {len(want)} expected')
+        elif bus.sound:
+            first, worst = bus.sound[0][0], 0
+            # 2,048 bytes go out at once; after that, never far from the clock
+            for k in range(2048, len(want), 97):
+                due = 2048 + (bus.sound[k][0] - first) * o.rate / 60
+                worst = max(worst, abs(k - due))
+            print(f'sound: {len(want)} bytes over {bus.sound[-1][0] - first} frames, '
+                  f'at most {worst:.0f} bytes off the clock')
+            if worst > 4 * o.rate / 60 + 512:
+                ok = False
+                print('pacing is wrong')
+    if bus.io[0x1300] != 1 or bytes(bus.io[0x1304:0x1307]) != b'\x00\x00\x10' \
+            or bytes(bus.io[0x1308:0x130B]) != b'\x00\x50\x10' or bus.io[0x1000] != 1:
+        ok = False
+        print('text mode registers are wrong')
+    font = open(os.path.join(HERE, '../src/f256_bigblue-charset.fnt'), 'rb').read()
+    if bus.io[0xA000:0xA800] != font:
+        ok = False
+        print('font not loaded')
+    print(f"[{'PASS' if ok else 'FAIL'}] {os.path.basename(o.pgz)}: {state}, "
+          f'{cpu.count} instructions, {irqs} interrupts, stack low ${low:04X}')
+    sys.exit(not ok)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Make a FAT32 card image for tests/filetest.c:  mkcard.py DIR [--mbr]
+
+Writes DIR/card.img, DIR/expect.txt (one expected screen line per file) and
+DIR/bad.txt (the card sector holding the start of k2coremgr.pgz), and
+DIR/K2TEST.MP3 (also on the card).
+The files have the names filetest.c asks for but made-up contents. One is
+fragmented, and the directory runs over several clusters.
+Needs mkfs.fat and mtools.
+"""
+import binascii
+import os
+import random
+import subprocess
+import sys
+
+d, mbr = sys.argv[1], '--mbr' in sys.argv
+img, start = os.path.join(d, 'card.img'), 2048 if mbr else 0
+os.makedirs(d, exist_ok=True)
+rng = random.Random(2)
+if os.path.exists(img):
+    os.remove(img)
+with open(img, 'wb') as f:
+    f.truncate(start * 512 + (40 << 20))
+subprocess.run(['mkfs.fat', '-F', '32', '-s', '1', f'--offset={start}', img],
+               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if mbr:
+    with open(img, 'r+b') as f:
+        f.seek(0x1BE)
+        f.write(bytes([0, 0, 0, 0, 0x0C, 0, 0, 0]) + start.to_bytes(4, 'little')
+                + (40 << 11).to_bytes(4, 'little'))
+        f.seek(510)
+        f.write(b'\x55\xaa')
+vol = f'{img}@@{start * 512}'
+
+
+def put(name, data):
+    path = os.path.join(d, 'tmp.bin')
+    with open(path, 'wb') as f:
+        f.write(data)
+    subprocess.run(['mcopy', '-i', vol, path, '::' + name], check=True)
+    os.remove(path)
+
+
+# Holes of 3 sectors, then a file too big for any of them: fragmented.
+for i in range(24):
+    put(f'a long filler name number {i}.txt', b'x' * 1500)
+for i in range(0, 24, 2):
+    subprocess.run(['mdel', '-i', vol, f'::a long filler name number {i}.txt'], check=True)
+with open(img, 'r+b') as f:     # FSInfo: look for free clusters from the start
+    f.seek((start + 1) * 512 + 0x1EC)
+    f.write((2).to_bytes(4, 'little'))
+subprocess.run(['mmd', '-i', vol, '::Media'], check=True)
+files = [('pollinator.pgz', 20001, 'POLLINATOR.PGZ'), ('wiznet.pgz', 1024, 'wiznet.pgz'),
+         ('RUDOLPH.BLOB', 3333, 'rudolph.blob'),
+         ('sam2695_blob_play.pgz', 513, 'sam2695_blob_play.pgz'),
+         ('k2coremgr.pgz', 666, 'k2coremgr.pgz'), ('empty.k2t', 0, 'empty.k2t'),
+         ('one.k2t', 1, 'one.k2t')]
+# K2TEST.MP3: 4 s of well-formed 128 kbps, 44.1 kHz frame headers around noise.
+mp3, owed = bytearray(), 0
+for i in range(153):
+    owed += 144 * 128000 % 44100
+    pad, owed = owed >= 44100, owed % 44100
+    mp3 += bytes([0xFF, 0xFB, 0x90 | pad << 1, 0x64]) + bytes(
+        rng.randrange(255) for _ in range(413 + pad))
+open(os.path.join(d, 'K2TEST.MP3'), 'wb').write(mp3)
+put('K2TEST.MP3', mp3)
+with open(os.path.join(d, 'expect.txt'), 'w') as f:
+    for name, n, asked in files:
+        data = rng.randbytes(n)
+        put(name, data)
+        if name == 'k2coremgr.pgz':
+            at = open(img, 'rb').read().index(data[:512])
+            open(os.path.join(d, 'bad.txt'), 'w').write(str(at // 512))
+        f.write(f'{asked}: {n} bytes, crc {binascii.crc_hqx(data, 0xFFFF):04x} ok\n')
