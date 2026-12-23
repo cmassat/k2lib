@@ -1,0 +1,14 @@
+font8x8.fnt: 256 characters of 8 bytes, top row first, bit 7 on the left.
+
+Made from Daniel Hepper's font8x8, https://github.com/dhepper/font8x8, which is
+in the public domain. Its own notice:
+
+    8x8 monochrome bitmap fonts for rendering
+    Author: Daniel Hepper <daniel@hepper.net>
+    License: Public Domain
+    Based on: font8x8.h, by Marcel Sondaar and
+    International Business Machines (public domain VGA fonts)
+
+$00-$1F   block characters, U+2580 to U+259F
+$20-$7F   ASCII
+$80-$FF   line drawing, U+2500 to U+257F

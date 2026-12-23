@@ -250,5 +250,4 @@ the compiler after an update.
 
 ## License
 
-MIT, see `LICENSE`. The one exception is the font, `src/f256_bigblue-charset.fnt`,
-which came with Core2Test: its author and terms still have to be confirmed.
+MIT, see `LICENSE`. The font is in the public domain, see `src/font8x8.txt`.

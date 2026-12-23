@@ -424,7 +424,7 @@ def main():
             or bytes(bus.io[0x1308:0x130B]) != b'\x00\x50\x10' or bus.io[0x1000] != 1:
         ok = False
         print('text mode registers are wrong')
-    font = open(os.path.join(HERE, '../src/f256_bigblue-charset.fnt'), 'rb').read()
+    font = open(os.path.join(HERE, '../src/font8x8.fnt'), 'rb').read()
     if bus.io[0xA000:0xA800] != font:
         ok = False
         print('font not loaded')

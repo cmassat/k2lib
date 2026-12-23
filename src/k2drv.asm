@@ -518,6 +518,6 @@ palette
         .byte $30, $18, $08, 0  ; 9 navy
 palette_end
 
-font    .binary "f256_bigblue-charset.fnt"
+font    .binary "font8x8.fnt"
 
         .cerror * > C_START, "driver overruns the C startup at $4000"
