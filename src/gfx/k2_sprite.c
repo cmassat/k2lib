@@ -6,29 +6,48 @@
 struct K2Sprite                     // as in the hardware
 {
 	char		ctrl, addr[3];
-	unsigned	x, y;               // 32 more than in the bitmap
+	unsigned	x, y;               // 32 more than in the bitmap; bit 15: mirrored
 };
 
-static K2Sprite	k2_sprites[64];     // what VICKY has, or gets at the next flush
-static char		k2_ctrl[64];        // ctrl while on the screen; 0: no image yet
-static char		k2_size[64];
-static bool		k2_shown[64];
+#define FLIP		0x8000
+
+static K2Sprite	k2_sprites[128];     // what VICKY has, or gets at the next flush
+static char		k2_ctrl[128];        // ctrl while on the screen; 0: no image yet
+static char		k2_size[128];
+static bool		k2_shown[128];
 static bool		k2_placed, k2_batch;
-static char		k2_first = 64, k2_last;     // changed since the last flush
+static char		k2_first = 128, k2_last;     // changed since the last flush
 
 // A sprite that was never moved is at 0, 0.
 static __noinline void sprite_setup(void)
 {
-	for (char i = 0; i < 64; i++)
+	for (char i = 0; i < 128; i++)
 		k2_sprites[i].x = k2_sprites[i].y = 32;
 	k2_placed = true;
+}
+
+// VICKY shows 64 sprites at a time at the same address; this bit picks 64-127.
+// It is off except in sprites_write: init_bitmap() starts with sprite 127.
+#define IO_CTRL		(*(volatile char *)0x0001)
+#define SPRITES_HIGH	0x40
+
+// Both in the same half
+static __noinline void sprites_write(char from, char to)
+{
+	char	high = from & 64;
+	if (high)
+		IO_CTRL |= SPRITES_HIGH;
+	far_write(VKY_SPRITES + 8 * (unsigned)(from & 63), k2_sprites + from,
+		8 * (unsigned)(char)(to - from + 1));
+	if (high)
+		IO_CTRL &= (char)~SPRITES_HIGH;
 }
 
 static __noinline void sprite_update(char n)
 {
 	K2Sprite	*	s = k2_sprites + n;
 	char			edge = 32 - k2_size[n];
-	unsigned		x = s->x, y = s->y;
+	unsigned		x = s->x & ~FLIP, y = s->y & ~FLIP;
 
 	// Unsigned, so anything far up or left is also too big.
 	char	ctrl = 0;
@@ -43,18 +62,22 @@ static __noinline void sprite_update(char n)
 		if (n > k2_last)
 			k2_last = n;
 	}
-	else if (ctrl)
+	else if (n < 64)                // sprites_write can do this too, but slower
 		far_write(VKY_SPRITES + 8 * (unsigned)n, s, 8);
 	else
-		far_poke(VKY_SPRITES + 8 * (unsigned)n, 0);
+		sprites_write(n, n);
 }
 
 __noinline void sprites_flush(void)
 {
+	if (k2_first < 64 && k2_last >= 64)
+	{
+		sprites_write(k2_first, 63);
+		k2_first = 64;
+	}
 	if (k2_first <= k2_last)
-		far_write(VKY_SPRITES + 8 * (unsigned)k2_first, k2_sprites + k2_first,
-			8 * (unsigned)(char)(k2_last - k2_first + 1));
-	k2_first = 64;
+		sprites_write(k2_first, k2_last);
+	k2_first = 128;
 	k2_last = 0;
 }
 
@@ -66,7 +89,7 @@ __noinline void sprites_batch(bool on)
 
 __noinline void sprite_image(char n, far_t pixels, char size)
 {
-	n &= 63;
+	n &= 127;
 	K2Sprite	*	s = k2_sprites + n;
 	if (!k2_placed)
 		sprite_setup();
@@ -80,37 +103,48 @@ __noinline void sprite_image(char n, far_t pixels, char size)
 
 __noinline void sprite_move(char n, int x, int y)
 {
-	n &= 63;
+	n &= 127;
 	K2Sprite	*	s = k2_sprites + n;
 	if (!k2_placed)
 		sprite_setup();
-	s->x = x + 32;
-	s->y = y + 32;
+	s->x = (s->x & FLIP) | ((unsigned)(x + 32) & ~FLIP);
+	s->y = (s->y & FLIP) | ((unsigned)(y + 32) & ~FLIP);
+	sprite_update(n);
+}
+
+__noinline void sprite_flip(char n, bool across, bool down)
+{
+	n &= 127;
+	K2Sprite	*	s = k2_sprites + n;
+	if (!k2_placed)
+		sprite_setup();
+	s->x = (s->x & ~FLIP) | (across ? FLIP : 0);
+	s->y = (s->y & ~FLIP) | (down ? FLIP : 0);
 	sprite_update(n);
 }
 
 __noinline void sprite_show(char n)
 {
-	n &= 63;
+	n &= 127;
 	k2_shown[n] = true;
 	sprite_update(n);
 }
 
 __noinline void sprite_hide(char n)
 {
-	n &= 63;
+	n &= 127;
 	k2_shown[n] = false;
 	sprite_update(n);
 }
 
 __noinline bool sprites_touch(char a, char b)
 {
-	a &= 63;
-	b &= 63;
+	a &= 127;
+	b &= 127;
 	if (!k2_shown[a] || !k2_shown[b] || !k2_ctrl[a] || !k2_ctrl[b])
 		return false;
 	// a is less than its own size before b, and less than b's size after it
 	unsigned	before = k2_size[a] - 1, both = before + k2_size[b];
-	return k2_sprites[a].x - k2_sprites[b].x + before < both &&
-		k2_sprites[a].y - k2_sprites[b].y + before < both;
+	return ((k2_sprites[a].x - k2_sprites[b].x + before) & ~FLIP) < both &&
+		((k2_sprites[a].y - k2_sprites[b].y + before) & ~FLIP) < both;
 }

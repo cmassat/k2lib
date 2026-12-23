@@ -108,6 +108,7 @@ class Bus:
         self.ram = bytearray(rng.randbytes(0x200000))
         self.io = bytearray(rng.randbytes(0x10000))
         self.flash = bytearray(rng.randbytes(0x2000))
+        self.sprites2 = bytearray(rng.randbytes(0x200))     # 64-127, see where()
         self.mem_ctrl = self.io_ctrl = 0
         self.io[0x166C:0x1670] = b'\xff' * 4
         self.io[0x1660:0x1664] = b'\xff' * 4
@@ -150,6 +151,8 @@ class Bus:
         if bank == 0xF0:
             if not moved:
                 raise Fault(f'${a:06X} used before MOVE_IO')
+            if self.io_ctrl & 0x40 and 0xF01900 <= a < 0xF01B00:
+                return self.sprites2, a - 0xF01900
             return self.io, a & 0xFFFF
         if a < len(self.ram):
             return self.ram, a
@@ -189,7 +192,7 @@ class Bus:
             return
         if a < 0x10 and not (self.mem_ctrl & 0x80 and a in (3, 15)):
             raise Fault(f'stray write to MMU register ${a:04X}')
-        if 0x2000 <= a < 0x2036:
+        if 0x2000 <= a < 0x2039:
             raise Fault(f'write into the driver jump table at ${a:04X}')
         m, i = self.where(a)
         if m is self.flash:
@@ -310,12 +313,14 @@ def draw(bus, path):
             v = bus.ram[int.from_bytes(t, 'little') + 64 * bus.ram[c] + py % 8 * 8 + px % 8]
             if v:
                 pix[k] = v
-    for n in reversed(range(64)):
-        r = bus.io[0x1900 + 8 * n:0x1908 + 8 * n]
+    for n in reversed(range(128)):
+        r = (bus.io[0x1900:0x1B00] + bus.sprites2)[8 * n:8 * n + 8]
         size = 32 - 8 * (r[0] >> 5 & 3)
         at, x, y = (int.from_bytes(r[a:b], 'little') for a, b in ((1, 4), (4, 6), (6, 8)))
+        fx, fy = ((size - 1) * (v >> 15) for v in (x, y))
+        x, y = x & 0x7FFF, y & 0x7FFF
         for k in range(size * size if r[0] & 1 else 0):
-            px, py = x - 32 + k % size, y - 32 + k // size
+            px, py = x - 32 + (fx - k % size if fx else k % size), y - 32 + (fy - k // size if fy else k // size)
             if 0 <= px < 320 and 0 <= py < 240 and bus.ram[at + k]:
                 pix[py * 320 + px] = bus.ram[at + k]
     im = Image.frombytes('P', (320, 240), bytes(pix))

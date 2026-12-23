@@ -206,13 +206,14 @@ void bitmap_frame(int x, int y, int w, int h, char color);  // outline
 // Picture made by tools/mkpic.py. It replaces the colours as well.
 bool load_picture(const char * name);
 
-// Sprites: 0 to 63, square, 8, 16, 24 or 32 pixels wide, over the bitmap and in
+// Sprites: 0 to 127, square, 8, 16, 24 or 32 pixels wide, over the bitmap and in
 // the same coordinates. Pixels are one byte each, row by row, in the bitmap's
 // colours; 0 is see-through. They must be in flat RAM, $040000 to $0FFFFF.
 #define K2_SPRITES	0x060000ul      // a good place for them, up to $0FFFFF
 
 void sprite_image(char n, far_t pixels, char size);
 void sprite_move(char n, int x, int y);     // top left; may be off the screen
+void sprite_flip(char n, bool across, bool down);   // mirror left-right, top-bottom
 void sprite_show(char n);
 void sprite_hide(char n);
 bool sprites_touch(char a, char b);         // both shown, and squares overlap

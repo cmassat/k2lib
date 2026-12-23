@@ -51,8 +51,8 @@ __noinline void init_bitmap(void)
 	};
 
 	init_flat_mem();
-	for (char i = 0; i < 64; i++)   // sprites left on by an earlier program
-		sprite_hide(i);
+	for (char i = 128; i > 0; i--)  // sprites left on by an earlier program
+		sprite_hide(i - 1);
 	tilemap_hide(0);
 	tilemap_hide(1);
 	far_poke(VKY_MAPS + 24, 0);     // the third map, not used here
