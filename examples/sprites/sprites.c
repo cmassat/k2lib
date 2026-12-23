@@ -1,10 +1,12 @@
 // Fly the ship with a joystick, WASD or the arrow keys and pick up the coins.
-// STOP (Esc) ends the demo.
+// STOP (Esc) ends the demo. The ship flies for as long as a direction is held.
 #include <k2.h>
 
 #define COINS	6
 #define SHIP	0               // sprite numbers
 #define COIN	1
+#define SHIP_AT	K2_SPRITES      // where their pixels are
+#define COIN_AT	(K2_SPRITES + 512)
 
 static const char ship_art[] =
 	"       ##       "
@@ -24,7 +26,8 @@ static const char ship_art[] =
 	"    **    **    "
 	"    **    **    ";
 
-static const char coin_art[] =
+// The coin turning: face on, turned, edge on. Turned is used twice.
+static const char coin_art[3][65] = {
 	"  ****  "
 	" *++++* "
 	"*++**++*"
@@ -32,7 +35,26 @@ static const char coin_art[] =
 	"*+*+++**"
 	"*++**++*"
 	" *++++* "
-	"  ****  ";
+	"  ****  ",
+
+	"   **   "
+	"  *++*  "
+	"  *++*  "
+	"  *++*  "
+	"  *++*  "
+	"  *++*  "
+	"  *++*  "
+	"   **   ",
+
+	"   *    "
+	"   *    "
+	"   *    "
+	"   *    "
+	"   *    "
+	"   *    "
+	"   *    "
+	"   *    "
+};
 
 static void make(far_t at, const char * art)
 {
@@ -71,16 +93,19 @@ int main(void)
 	for (int i = 0; i < 150; i++)           // stars
 		bitmap_pixel(random(320), random(240), K2_GRAY(random(24)));
 
-	make(K2_SPRITES, ship_art);
-	make(K2_SPRITES + 256, coin_art);
-	sprite_image(SHIP, K2_SPRITES, 16);
+	make(SHIP_AT, ship_art);                // two copies: long and short flame
+	make(SHIP_AT + 256, ship_art);
+	far_fill(SHIP_AT + 256 + 15 * 16, 0, 16);
+	for (char i = 0; i < 3; i++)
+		make(COIN_AT + 64 * i, coin_art[i]);
+	sprite_image(SHIP, SHIP_AT, 16);
 	sprite_move(SHIP, x, y);
 	sprite_show(SHIP);
 	for (char i = 0; i < COINS; i++)
 	{
 		cx[i] = 160 + 24 * i;
 		cy[i] = 116;
-		sprite_image(COIN + i, K2_SPRITES + 256, 8);
+		sprite_image(COIN + i, COIN_AT, 8);
 		sprite_show(COIN + i);
 	}
 
@@ -99,8 +124,15 @@ int main(void)
 			y += 2;
 		sprite_move(SHIP, x, y);
 
+		char	t = (char)frame_count();
+		sprite_image(SHIP, SHIP_AT + ((t & 4) ? 256 : 0), 16);
+		char	turn = (t >> 3) & 3;            // 0 1 2 1
+		if (turn == 3)
+			turn = 1;
+
 		for (char i = 0; i < COINS; i++)
 		{
+			sprite_image(COIN + i, COIN_AT + 64 * turn, 8);
 			sprite_move(COIN + i, cx[i], cy[i]);
 			if (sprites_touch(SHIP, COIN + i))
 			{
