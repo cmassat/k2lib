@@ -182,6 +182,21 @@ enum K2Joy
 	K2_JOY_BUTTON0 = 16, K2_JOY_BUTTON1 = 32, K2_JOY_BUTTON2 = 64
 };
 
+// PS/2 mouse, alone or on a Y cable with a PS/2 keyboard. Needs init_input() and
+// input_update() once per frame, which also moves the pointer. Positions are in
+// bitmap coordinates, 0-319 and 0-239. A text character is 4 x 4 of those.
+void mouse_show(bool on);           // the pointer, an arrow
+bool mouse_found(void);             // from about 12 frames after init_input()
+void mouse_move(int x, int y);
+int mouse_x(void);
+int mouse_y(void);
+bool mouse_down(char button);       // held
+bool mouse_clicked(char button);    // pressed since the input_update() before
+enum K2Mouse
+{
+	K2_MOUSE_LEFT = 1, K2_MOUSE_RIGHT = 2, K2_MOUSE_MIDDLE = 4
+};
+
 // Bitmap graphics: 320 x 240, one byte per pixel, 256 colours. (0,0) is the top
 // left; some monitors hide about 8 pixels at the edges. Everything is clipped.
 // Colours 0-9 are the K2Color names; the rest are K2_RGB() and K2_GRAY().

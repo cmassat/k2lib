@@ -119,7 +119,9 @@ class Bus:
         self.opl, self.opl_reg = [], 0  # (frame, register, value)
         self.psg = []                   # (frame, byte)
         self.midi = []                  # (frame, byte)
-        self.ps2 = deque([0x1C, 0x1C])  # left over from before the program ran
+        self.ps2 = [deque([0x1C, 0x1C]), deque()]       # left over from before the program ran
+        self.ps2_reg = [0, 0]
+        self.mouse, self.mouse_on = None, False         # its channel
         self.keys, self.matrix = deque(), bytearray(row << 4 if not n else 0
                                                     for row in range(8) for n in range(2))
         self.io[0x1C00] = self.io[0x1C01] = 0xFF
@@ -127,7 +129,11 @@ class Bus:
     def input(self, what, n, on):
         """key N up/down (K2Key numbers), or joystick port bit N (8+ = port 1)"""
         if what == 'ps2':               # N is a raw byte from the keyboard
-            self.ps2.append(n)
+            self.ps2[0].append(n)
+            return
+        if what == 'mouse':             # N is a raw byte; plugged in, it sends AA 00
+            if self.mouse_on or n == 0xAA or not on:
+                self.ps2[self.mouse].append(n)
             return
         if what == 'joy':
             reg, bit = 0x1C00 + (n >> 3), 1 << (n & 7)
@@ -170,11 +176,12 @@ class Bus:
         if m is self.io and i in (0x1D00, 0x1D01):
             return self.spi if i & 1 else self.io[i] & 0x7F
         if m is self.io and i == 0x1644:
-            return 0xFE | (not self.ps2)
-        if m is self.io and i == 0x1642:
-            if not self.ps2:
-                raise Fault('PS/2 FIFO read while empty')
-            return self.ps2.popleft()
+            return 0xFC | (not self.ps2[0]) | (not self.ps2[1]) << 1
+        if m is self.io and i in (0x1642, 0x1643):      # one byte late, as on a K2
+            ch, v = i - 0x1642, self.ps2_reg[i - 0x1642]
+            if self.ps2[ch]:
+                self.ps2_reg[ch] = self.ps2[ch].popleft()
+            return v
         if m is self.io and i == 0x1DC1:
             return 0xFE | (not self.keys)
         if m is self.io and i == 0x1DC0:
@@ -210,8 +217,15 @@ class Bus:
         if m is self.io and i == 0x1D01:
             self.spi = self.card.byte(v, self.io[0x1D00] & 1) if self.card else 0xFF
             return
-        if m is self.io and i == 0x1640 and v & 0x10:
-            self.ps2.clear()
+        if m is self.io and i == 0x1640:
+            for ch in range(2):
+                if v & 0x10 << ch:
+                    self.ps2[ch].clear()
+                    self.ps2_reg[ch] = 0
+                if v & (0x08 if ch else 0x02) and ch == self.mouse:
+                    cmd = self.io[0x1641]
+                    self.mouse_on |= cmd == 0xF4
+                    self.ps2[ch].extend(b'\xfa\x00' if cmd == 0xF2 else b'\xfa')
         if m is self.io and i == 0x1707:
             self.sound.append((self.frame, v))
         if m is self.io and i == 0x1DA1:
@@ -389,6 +403,7 @@ def main():
     ap.add_argument('--sound', help='the VS1053b must be sent exactly this file')
     ap.add_argument('--rate', type=int, default=16000, help='its bytes per second')
     ap.add_argument('--input', default='', help='FRAME:key|joy|ps2:N:0|1, comma separated')
+    ap.add_argument('--mouse', type=int, help='PS/2 channel with a mouse, for FRAME:mouse:BYTE:1 in --input')
     ap.add_argument('--psg', help='HZ@FRAMES,... voice 0 must play these notes')
     ap.add_argument('--midi', help='this song must be sent to the synth, on time')
     ap.add_argument('--vgm', help='this song must be sent to the OPL3, on time')
@@ -403,6 +418,7 @@ def main():
     o = ap.parse_args()
 
     bus = Bus()
+    bus.mouse = o.mouse
     if o.sd:
         bus.card = Card(o.sd, o.bad_sector, bool(o.writes))
     events = {}

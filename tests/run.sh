@@ -219,6 +219,24 @@ input() {
     return $r
 }
 
+# Bytes from a mouse: three for each report. To 200, 100, a left click, then the middle
+# button held. On channel 1, as on a Y cable, with a keyboard on 0.
+mouse() {
+    build tests/mousetest.c && build examples/piano/piano.c || return 1
+    m=40:mouse:8:1,40:mouse:100:1,40:mouse:0:1,42:mouse:8:1,42:mouse:0:1,42:mouse:40:1
+    m=$m,44:mouse:24:1,44:mouse:236:1,44:mouse:0:1,50:mouse:9:1,50:mouse:0:1,50:mouse:0:1
+    m=$m,50:mouse:8:1,50:mouse:0:1,50:mouse:0:1,60:mouse:12:1,60:mouse:0:1,60:mouse:0:1
+    set -- --steps 25001 --frames 90 --expect 'MOUSE: YES  X 200  Y 100' --expect 'HELD: 0 0 1  CLICKS: 1 0 1'
+    emu mousetest "$@" --mouse 0 --input $m
+    emu mousetest "$@" --mouse 1 --input $m,70:ps2:28:1,72:ps2:240:1,72:ps2:28:1 --expect '  a'
+    # Plugged in late: it reports itself.
+    emu mousetest "$@" --mouse 1 --input 30:mouse:170:1,30:mouse:0:0,$m
+    # Middle C at 32, 120, across to C sharp at 40, let go.
+    emu piano --steps 25001 --frames 300 --mouse 0 --psg 262@10,277@10 \
+        --input 200:mouse:25:1,200:mouse:0:1,200:mouse:0:1,210:mouse:9:1,210:mouse:16:1,210:mouse:0:1,220:mouse:8:1,220:mouse:0:1,220:mouse:0:1,240:key:63:1
+    return $r
+}
+
 gfx() {
     build tests/gfxtest.c && build examples/picture/picture.c || return 1
     emu gfxtest --steps 25001 --frames 4000 --expect 'GFXTEST PASSED' --reject BAD
@@ -242,7 +260,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file write files_demo mp3 mp3stop input gfx sprites line crowd tiles game midi sid opl vgm music'
+groups='base file write files_demo mp3 mp3stop input mouse gfx sprites line crowd tiles game midi sid opl vgm music'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

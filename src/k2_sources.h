@@ -5,6 +5,7 @@
 #pragma compile("fat/k2_write.c")
 #pragma compile("audio/k2_mp3.c")
 #pragma compile("input/k2_input.c")
+#pragma compile("input/k2_mouse.c")
 #pragma compile("gfx/k2_gfx.c")
 #pragma compile("gfx/k2_sprite.c")
 #pragma compile("gfx/k2_tile.c")

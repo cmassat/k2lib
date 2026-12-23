@@ -1,15 +1,18 @@
 #include "k2_internal.h"
 
-// ---- Keyboards and joysticks. Matrix layout and protocols from Wiznet2x's
+// ---- Keyboards, mouse and joysticks. Matrix layout and protocols from Wiznet2x's
 // kb.asm and kb_ps2.asm and Core2Test's input drivers. Built-in keyboard: while STATUS bit 0 is clear, 16 reads
 // give 8 pairs of row header and key bits. Down and Right are bit 0 of the
 // headers of rows 0 and 6.
 
 #define KEY_DATA	0xf01dc0ul
 #define KEY_STATUS	0xf01dc1ul
-#define PS2_CTRL	0xf01640ul  // bit 4 clears the keyboard FIFO
-#define PS2_DATA	0xf01642ul
-#define PS2_STATUS	0xf01644ul  // bit 0: keyboard FIFO empty
+// The PS/2 socket has two channels, 0 and 1. One device plugged in directly is on
+// channel 0, whatever it is; a Y cable also brings out channel 1.
+#define PS2_CTRL	0xf01640ul  // bits 4, 5: clear FIFO 0, 1; bits 1, 3: send to 0, 1
+#define PS2_OUT		0xf01641ul
+#define PS2_DATA	0xf01642ul  // + channel
+#define PS2_STATUS	0xf01644ul  // bits 0, 1: FIFO 0, 1 empty
 #define JOY_PORT0	0xf01c00ul  // VIA0 port B, then A, then their DDRs
 
 static const char key_plain[K2_KEY_COUNT] = {
@@ -224,14 +227,133 @@ static void ps2_code(char code)
 	}
 }
 
+// ---- Mouse: three bytes for each report. Positions are the pointer's, 640 x 480.
+
+#define NO_MOUSE	0xff
+int		k2_mouse_x = 320, k2_mouse_y = 240;
+char	k2_mouse_now, k2_mouse_new, k2_mouse_channel = NO_MOUSE;
+static char	mouse_packet[3], mouse_count, mouse_idle;
+
+void k2_mouse_place(int x, int y)
+{
+	k2_mouse_x = x < 0 ? 0 : x > 639 ? 639 : x;
+	k2_mouse_y = y < 0 ? 0 : y > 479 ? 479 : y;
+	far_poke(MOUSE_X, k2_mouse_x & 0xff);
+	far_poke(MOUSE_X + 1, k2_mouse_x >> 8);
+	far_poke(MOUSE_Y, k2_mouse_y & 0xff);
+	far_poke(MOUSE_Y + 1, k2_mouse_y >> 8);
+}
+
+static void mouse_byte(char v)
+{
+	mouse_idle = 0;
+	// The first byte always has bit 3 set; $FA and $FE are answers to commands.
+	if (!mouse_count && (!(v & 8) || v == 0xfa || v == 0xfe))
+		return;
+	mouse_packet[mouse_count++] = v;
+	if (mouse_count < 3)
+		return;
+	mouse_count = 0;
+
+	char	head = mouse_packet[0];
+	k2_mouse_new |= head & 7 & ~k2_mouse_now;
+	k2_mouse_now = head & 7;
+	if (head & 0xc0)                // moved too far to tell
+		return;
+	int		dx = mouse_packet[1], dy = mouse_packet[2];
+	if (head & 0x10)
+		dx -= 256;
+	if (head & 0x20)
+		dy -= 256;
+	if (dx || dy)
+		k2_mouse_place(k2_mouse_x + dx, k2_mouse_y - dy);
+}
+
+// ---- What is on which channel? Asked to identify itself ($F2), a mouse answers
+// $FA $00 and a keyboard $FA $AB $83. Plugged in, a mouse sends $AA $00 and a
+// keyboard $AA. It is not reset, as the K2 has it set up already.
+
+static char	ps2_last[2];            // byte before this one
+static bool	ps2_late[2];            // one byte is still in the data register
+static bool	ps2_keyboard[2];
+static char	ps2_wait;               // updates left for channel 0 to answer
+
+static void ps2_send(char ch, char v)
+{
+	far_poke(PS2_OUT, v);
+	far_poke(PS2_CTRL, ch ? 0x08 : 0x02);
+	far_poke(PS2_CTRL, 0);
+}
+
+static void ps2_byte(char ch, char v)
+{
+	char	last = ps2_last[ch];
+	ps2_last[ch] = v;
+
+	if (v == 0 && (last == 0xaa || last == 0xfa) &&
+		(k2_mouse_channel == NO_MOUSE || (k2_mouse_channel == ch && last == 0xaa && mouse_count == 1)))
+	{
+		k2_mouse_channel = ch;
+		ps2_keyboard[ch] = false;
+		mouse_count = 0;
+		ps2_send(ch, 0xf4);         // start reporting
+	}
+	else if (k2_mouse_channel == ch)
+		mouse_byte(v);
+	else if (v == 0xfa || v == 0xab)
+		;
+	else if (v == 0x83 && last == 0xab)
+		ps2_keyboard[ch] = true;
+	else
+	{
+		if (v == 0xaa)
+			ps2_keyboard[ch] = true;
+		if (ps2_keyboard[ch])
+			ps2_code(v);
+	}
+}
+
+// Reading the data register gives the byte before, and moves the next one into it.
+// So the newest byte takes one more read, which is harmless when the FIFO is empty.
+static void ps2_update(char ch)
+{
+	// Bounded, so a faulty device cannot hang the program.
+	for (char n = 0; n < 32; n++)
+	{
+		bool	more = !(far_peek(PS2_STATUS) & (1 << ch));
+		if (!more && !ps2_late[ch])
+			return;
+		char	v = far_peek(PS2_DATA + ch);
+		if (ps2_late[ch])
+			ps2_byte(ch, v);
+		ps2_late[ch] = more;
+		if (!more)
+		{
+			// Did another byte come just before that read? Then it is here now.
+			char	w = far_peek(PS2_DATA + ch);
+			if (w != v)
+				ps2_byte(ch, w);
+			return;
+		}
+	}
+}
+
 void init_input(void)
 {
 	init_flat_mem();
 	far_poke(JOY_PORT0 + 2, 0);     // both joystick ports are inputs
 	far_poke(JOY_PORT0 + 3, 0);
-	char	ctrl = far_peek(PS2_CTRL) & 0xef;
-	far_poke(PS2_CTRL, ctrl | 0x10);
-	far_poke(PS2_CTRL, ctrl);
+	far_poke(PS2_CTRL, 0x30);
+	far_poke(PS2_CTRL, 0);
+	for (char ch = 0; ch < 2; ch++)
+	{
+		ps2_last[ch] = 0;
+		ps2_late[ch] = ps2_keyboard[ch] = false;
+	}
+	k2_mouse_channel = NO_MOUSE;
+	k2_mouse_now = k2_mouse_new = mouse_count = 0;
+	ps2_wait = 6;
+	ps2_send(0, 0xf2);
 	for (char i = 0; i < 9; i++)
 		key_optical[i] = 0;
 	ps2_reset();
@@ -279,9 +401,18 @@ void input_update(void)
 	if (!(far_peek(KEY_STATUS) & 1))
 		optical_update();
 
-	// Bounded, so a faulty keyboard cannot hang the program.
-	for (char n = 0; n < 32 && !(far_peek(PS2_STATUS) & 1); n++)
-		ps2_code(far_peek(PS2_DATA));
+	k2_mouse_new = 0;
+	ps2_update(0);
+	ps2_update(1);
+	if (ps2_wait && !--ps2_wait)
+	{
+		// Some keyboards never answer, so take what is on channel 0 for one.
+		if (k2_mouse_channel != 0)
+			ps2_keyboard[0] = true;
+		ps2_send(1, 0xf2);
+	}
+	if (mouse_count && ++mouse_idle > 8)
+		mouse_count = 0;            // the rest of that report is not coming
 }
 
 char key_get(void)

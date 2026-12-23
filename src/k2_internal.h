@@ -40,6 +40,15 @@ struct K2ByteArgs
 #define DRIVER_WRITES(p)	(*(volatile char *)(p) = *(volatile char *)(p))
 
 extern bool	k2_sd_loaded;       // k2_file.c: the jump table at $C000 exists
+// k2_input.c
+#define MOUSE_CTRL	0xf016e0ul  // bit 0: show the pointer
+#define MOUSE_X		0xf016e2ul  // 0-639
+#define MOUSE_Y		0xf016e4ul  // 0-479
+#define MOUSE_IMAGE	0xf00c00ul  // 16 x 16 greys, 0 is see-through
+extern int	k2_mouse_x, k2_mouse_y;
+extern char	k2_mouse_now, k2_mouse_new, k2_mouse_channel;
+void k2_mouse_place(int x, int y);
+
 extern char	k2_load_error;      // k2_file.c
 extern bool	k2_writing;         // k2_file.c: between create_file and finish_file
 

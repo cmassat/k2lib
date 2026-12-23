@@ -35,7 +35,7 @@ the compiler. What it gets is access to the whole machine.
 | `src/k2drv.asm` | 65816: startup, native mode, flat memory, interrupts, text |
 | `src/audio/` | `k2_psg.c`, `k2_sid.c`, `k2_midi.c` (SAM2695), `k2_opl.c` (OPL3), `k2_mp3.c` and its 65816 driver |
 | `src/gfx/` | `k2_gfx.c` (bitmap), `k2_sprite.c`, `k2_crowd.c` (multiplexer), `k2_line.c` (line interrupt), `k2_tile.c` |
-| `src/input/` | `k2_input.c`: keyboards and joysticks |
+| `src/input/` | `k2_input.c`: keyboards, mouse and joysticks; `k2_mouse.c`: the mouse calls |
 | `src/fat/` | `k2_file.c` (reading), `k2_write.c` (folders, writing) and the 65816 SD card and FAT32 drivers |
 | `src/k2file.asm` | 65816: joins the SD card and MP3 drivers to the C code |
 
@@ -104,7 +104,7 @@ Then add what the program needs:
 | SID | `init_sid()`, `sid_voice()`, `sid_note()` | |
 | Synth notes and songs | `init_midi()`, `midi_play()` | `midi_update()` |
 | OPL3 notes and VGM songs | `init_opl()`, `opl_note()`, `vgm_play()` | `vgm_update()` |
-| Keyboard and joysticks | `init_input()` | `input_update()` |
+| Keyboard, mouse and joysticks | `init_input()`, `mouse_show()` | `input_update()` |
 
 - **More source files:** oscar64 does not link object files. A header names its own
   source file with `#pragma compile("enemy.c")`, and including it is enough.
@@ -217,6 +217,35 @@ The built-in keyboard (core 02020112 or newer) and a PS/2 keyboard both work, at
 the same time. PS/2 means scan code set 2 and a US layout; its number pad types
 characters only, as if Num Lock is on, and its lock lights stay off. Plug it in
 before turning the K2 on. `examples/input` lights up each key as it is pressed.
+
+## Mouse
+
+```c
+init_input();
+mouse_show(true);                       // the pointer, an arrow
+for (;;) {
+    wait_frame();
+    input_update();                     // also moves the pointer
+    if (mouse_clicked(K2_MOUSE_LEFT) && mouse_x() >= 100 && mouse_x() < 160
+            && mouse_y() >= 50 && mouse_y() < 70)
+        play();                         // a button of 60 x 20 at 100, 50
+}
+```
+
+A PS/2 mouse, plugged in directly or on a Y cable next to a PS/2 keyboard. k2lib finds
+out by itself which is which; `mouse_found()` says whether there is one, from about 12
+frames after `init_input()`.
+
+- `mouse_x()` and `mouse_y()` are in bitmap coordinates, 0-319 and 0-239. In text mode,
+  the pointer is on column `mouse_x() / 4`, row `mouse_y() / 4`.
+- `mouse_clicked` is true once for each press, so use it for buttons. `mouse_down` is
+  true for as long as it is held, so use it for sliders and dragging.
+- The pointer works over text and bitmap, in front of everything, and takes no sprite.
+  For your own shape, write 16 x 16 greys to `$F00C00` after `mouse_show`: 0 is
+  see-through, 255 white. Its top left pixel is what points.
+
+`examples/piano` has keys to click and slide along, and a volume slider: a start
+for music programs.
 
 ## Bitmap graphics
 
@@ -571,6 +600,9 @@ Drawing on the bitmap is what costs most, so redraw only what has changed.
 - **No `-Os`, and no `#pragma optimize(size)`.** That code relies on 6502 address
   wraparound, which a native-mode 65816 does not do. `build.sh` refuses `-Os` and
   scans every build for the pattern (`tools/check816.py`).
+- **Halving a signed number:** oscar64 `-O2` can get `n >> 1 >= limit` wrong when `n` is a
+  global `int`: the comparison is then always false. Put the halving in a `__noinline`
+  function, as `mouse_x()` does.
 
 ## Adding a driver call
 
@@ -603,6 +635,8 @@ with no late frame. Left and right have not been confirmed by ear. `examples/opl
 `sprites_batch`, sprites 64 to 127 and `sprite_flip`, `tests/linetest.c`,
 and `tests/linemp3.c`: a minute of MP3 with 30 line interrupts a frame and none late.
 `tests/crowdtest.c` and `examples/crowd` ran on it as well, with no frame late.
+So did `tests/mousetest.c` and `examples/piano`, with a PS/2 mouse plugged in
+directly, and the first of them also with a mouse and a keyboard on a Y cable.
 `tests/writetest.c` has run in emulation only. It writes many files, so do not run it
 on a card you care about.
 
