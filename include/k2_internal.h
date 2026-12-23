@@ -1,0 +1,50 @@
+// Shared by the k2*.c files. Programs include k2.h only.
+#ifndef K2_INTERNAL_H
+#define K2_INTERNAL_H
+
+#include "k2.h"
+
+// Argument block shared with src/k2drv.asm. Everything is volatile because
+// the compiler cannot see the driver reading it.
+struct K2FarArgs
+{
+	volatile unsigned	addr;
+	volatile char		bank;
+	volatile unsigned	near;
+	volatile unsigned	len;
+};
+
+struct K2ByteArgs
+{
+	volatile char		b[8];
+};
+
+#define fargs	(*(struct K2FarArgs *)0x00e0)
+#define bargs	(*(struct K2ByteArgs *)0x00e0)
+
+// The compiler works out what a function reads and writes from its C code. A
+// bare jsr looks like it touches nothing, and callers would then keep stale
+// copies of variables, or never store them. One volatile access through the
+// caller's pointer marks the function as reading or writing any memory.
+#define DRIVER_READS(p)		(bargs.b[7] = *(const volatile char *)(p))
+#define DRIVER_WRITES(p)	(*(volatile char *)(p) = *(volatile char *)(p))
+
+extern bool	k2_sd_loaded;       // k2_file.c: the jump table at $C000 exists
+extern char	k2_load_error;      // k2_file.c
+
+void k2_codec_open(void);       // k2.c: hear every sound source
+
+// VICKY, for the bitmap, sprites and tile maps.
+#define VKY_CTRL0	0xf01000ul
+#define VKY_CTRL1	0xf01001ul
+#define VKY_LAYERS	0xf01002ul
+#define VKY_BORDER	0xf01004ul
+#define VKY_BACK	0xf0100dul  // background: B, G, R
+#define VKY_BITMAP0	0xf01100ul
+#define VKY_MAPS	0xf01200ul
+#define VKY_SETS	0xf01280ul
+#define VKY_MEMTEXT	0xf01300ul
+#define VKY_SPRITES	0xf01900ul
+#define VKY_CLUT0	0xf03000ul
+
+#endif

@@ -5,6 +5,30 @@ C for the Wildbits / Foenix **F256K2 (Core2x, 65816)** with an unmodified
 ordinary 8-bit code. A small 65816 driver, assembled by 64tass and embedded in
 the program, does what C cannot: native mode, 24-bit memory, interrupts, text.
 
+## How it works
+
+oscar64 compiles all the C, yours and k2lib's. It only knows the 6502, whose code
+a 65816 also runs, so the parts that need a 65816 are written by hand in assembly
+and called from C like any other function. `build.sh` runs the three steps:
+
+1. **64tass** assembles the 65816 code in `src/`.
+2. **oscar64** compiles your program with the library, and embeds that code.
+3. **Python scripts** check the result and pack it as a `.pgz` for the K2.
+
+So your own C does not get 16-bit 65816 instructions; that would take a change to
+the compiler. What it gets is access to the whole machine.
+
+| Where | What |
+| --- | --- |
+| `include/k2.h` | every call, for your programs |
+| `include/k2.c` | the core: memory, I/O, text, time |
+| `include/k2_file.c`, `k2_mp3.c` | SD card files; MP3 and WAV |
+| `include/k2_gfx.c`, `k2_sprite.c`, `k2_tile.c` | bitmap, sprites, tile maps |
+| `include/k2_psg.c`, `k2_sid.c`, `k2_midi.c` | PSG, SID, SAM2695 |
+| `include/k2_input.c` | keyboards and joysticks |
+| `src/k2drv.asm` | 65816: startup, native mode, flat memory, interrupts, text |
+| `src/k2file.asm`, `src/fat/`, `src/audio/` | 65816: SD card, FAT32 and MP3 |
+
 ## Use it in your own program
 
 k2lib stays in its own folder. Your program has one `#include`, and one script
@@ -16,7 +40,7 @@ Python 3, put oscar64 beside k2lib, and build it:
 ```sh
 git clone https://github.com/drmortalwombat/oscar64
 make -C oscar64/make compiler
-git clone <this repository> k2lib
+git clone https://github.com/cmassat/k2lib
 ```
 
 If oscar64 is somewhere else, set `OSCAR64=/path/to/oscar64/bin/oscar64`.
@@ -274,7 +298,7 @@ Drawing on the bitmap is what costs most, so redraw only what has changed.
 
 1. Append a `jmp` to the table in `src/k2drv.asm`; never reorder it.
 2. Return with 8-bit A/X/Y, `D = 0`, `DBR = 0`.
-3. Add the wrapper in `include/k2.c`. If the driver touches memory through a
+3. Add the wrapper in the `include/k2*.c` file it belongs to. If the driver touches memory through a
    caller's pointer, use `DRIVER_READS` / `DRIVER_WRITES`. Without them the
    compiler keeps stale copies of the caller's variables.
 
