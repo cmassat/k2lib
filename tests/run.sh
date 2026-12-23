@@ -109,6 +109,29 @@ sid() {
     return $r
 }
 
+# 440 Hz is $244 in block 4, so $A0 gets 44 and $B0 gets key on ($20) + 4 * block + 2.
+# No voice uses $046 or $146, so they show that init_opl cleared both halves.
+opl() {
+    build tests/opltest.c && build examples/opl/opl.c || return 1
+    c=build/card/plain
+    emu opltest --steps 25001 --frames 900 --sd $c/card.img --vgm $c/TEST.VGM --expect 'OPLTEST DONE' --reject BAD \
+        --opl 0a0=44 --opl 0b0=32 --opl 0a4=b3 --opl 0b4=2e --opl 1a0=93 --opl 1b0=36 --opl 1a1=44 --opl 1b1=12 \
+        --opl 0a1=ff --opl 0b1=3f --opl 105=01 --opl 046=3f --opl 146=3f
+    emu opl --steps 25001 --frames 2200 --sd $c/card.img --vgm $c/SONG.VGM --expect 'SONG FINISHED' --expect 'OPL DONE'
+    return $r
+}
+
+# Keys 56, 59 and 8 are 1, 2 and 3. The song is long, so its frames are shorter.
+vgm() {
+    build examples/vgm/vgm.c || return 1
+    c=build/card/plain
+    emu vgm --steps 9001 --frames 6500 --sd $c/card.img --vgm $c/PRELUDE.VGM --input 60:key:56:1,63:key:56:0 \
+        --expect FINISHED --voices 0-17
+    emu vgm --steps 25001 --frames 700 --sd $c/card.img --input 60:key:59:1,63:key:59:0 --reject LOADING --voices 0-8
+    emu vgm --steps 25001 --frames 700 --sd $c/card.img --input 60:key:8:1,63:key:8:0 --reject LOADING --voices 9-17
+    return $r
+}
+
 # The test song is 4 s long, so play 1 s at a time here.
 mp3stop() {
     mkdir -p "$K2_OUT"
@@ -155,7 +178,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file mp3 mp3stop input gfx sprites tiles game midi sid music'
+groups='base file mp3 mp3stop input gfx sprites tiles game midi sid opl vgm music'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

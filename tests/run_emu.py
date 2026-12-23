@@ -95,6 +95,7 @@ class Bus:
         self.io[0x16A7] = 0x11
         self.pc = 0
         self.sound = []
+        self.opl, self.opl_reg = [], 0  # (frame, register, value)
         self.psg = []                   # (frame, byte)
         self.midi = []                  # (frame, byte)
         self.ps2 = deque([0x1C, 0x1C])  # left over from before the program ran
@@ -169,7 +170,7 @@ class Bus:
             return
         if a < 0x10 and not (self.mem_ctrl & 0x80 and a in (3, 15)):
             raise Fault(f'stray write to MMU register ${a:04X}')
-        if 0x2000 <= a < 0x2033:
+        if 0x2000 <= a < 0x2036:
             raise Fault(f'write into the driver jump table at ${a:04X}')
         m, i = self.where(a)
         if m is self.flash:
@@ -186,6 +187,10 @@ class Bus:
             self.sound.append((self.frame, v))
         if m is self.io and i == 0x1DA1:
             self.midi.append((self.frame, v))
+        if m is self.io and i in (0x1580, 0x1582):
+            self.opl_reg = v | (i & 2) << 7
+        if m is self.io and i == 0x1581:
+            self.opl.append((self.frame, self.opl_reg, v))
         if m is self.io and i == 0x1608:
             self.psg.append((self.frame, v))
         m[i] = v
@@ -239,6 +244,36 @@ def load(bus, path):
     return start
 
 
+def vgm_writes(d):
+    """(frame, register, value) for each OPL write in a VGM file"""
+    def word(a):
+        return int.from_bytes(d[a:a + 4], 'little')
+    p, tag, t, out = 0x34 + word(0x34), word(0x14) + 0x14, 0, []
+    end = tag if p < tag < len(d) else len(d)
+    size = {3: 2, 4: 3, 5: 3, 0xA: 3, 0xB: 3, 0xC: 4, 0xD: 4, 0xE: 5, 0xF: 5}
+    while p < end and d[p] != 0x66:
+        c, n = d[p], 1
+        if c in (0x5A, 0x5B, 0x5E, 0x5F):
+            out.append((t / 735, d[p + 1] | (c == 0x5F) << 8, d[p + 2]))
+            n = 3
+        elif c == 0x61:
+            t, n = t + int.from_bytes(d[p + 1:p + 3], 'little'), 3
+        elif c in (0x62, 0x63):
+            t += 735 if c == 0x62 else 882
+        elif c == 0x67:
+            n = 7 + word(p + 3)
+        elif c >> 4 == 7:
+            t += c - 0x6F
+        elif c >> 4 == 8:
+            t += c & 15
+        elif c >> 4 in size:
+            n = 2 if c in (0x4F, 0x50) else size[c >> 4]
+        else:
+            break                       # the driver ends the song here too
+        p += n
+    return out
+
+
 def draw(bus, path):
     """Assumes sprite 0 is in front and that the sprite origin is 32, 32,
     and that map pixel 8, 0 is at the top left"""
@@ -285,6 +320,9 @@ def main():
     ap.add_argument('--input', default='', help='FRAME:key|joy|ps2:N:0|1, comma separated')
     ap.add_argument('--psg', help='HZ@FRAMES,... voice 0 must play these notes')
     ap.add_argument('--midi', help='this song must be sent to the synth, on time')
+    ap.add_argument('--vgm', help='this song must be sent to the OPL3, on time')
+    ap.add_argument('--voices', help='A-B: only these OPL3 voices may start notes, and some must')
+    ap.add_argument('--opl', action='append', default=[], help='REG=VALUE in hex: an OPL3 register at the end')
     ap.add_argument('--io', action='append', default=[], help='ADDR=VALUE in hex: an I/O byte at the end')
     ap.add_argument('--picture', help='must end showing exactly this .k2p file')
     ap.add_argument('--save', help='write the bitmap and its colours to this .k2p file')
@@ -368,6 +406,32 @@ def main():
             if max(late) - min(late) > 1:
                 ok = False
                 print('MIDI timing is wrong')
+    regs = {r: v for _, r, v in bus.opl}
+    for e in o.opl:
+        r, v = (int(t, 16) for t in e.split('='))
+        if regs.get(r) != v:
+            ok = False
+            print(f'OPL register ${r:03X} is {regs.get(r)}, not {v}')
+    if o.voices:
+        a, b = map(int, o.voices.split('-'))
+        used = {(r & 15) + (9 if r > 255 else 0) for _, r, v in bus.opl if 0xB0 <= r & 255 <= 0xB8 and v & 0x20}
+        if not used or min(used) < a or max(used) > b:
+            ok = False
+            print(f'OPL voices used: {sorted(used)}, not within {o.voices}')
+    if o.vgm:
+        want = vgm_writes(open(o.vgm, 'rb').read())
+        sent, body = [w[1:] for w in bus.opl], [w[1:] for w in want]
+        k = next((k for k in range(len(sent) - len(body) + 1) if sent[k] == body[0]
+                  and sent[k:k + len(body)] == body), -1)
+        if k < 0:
+            ok = False
+            print(f'VGM data differs: {len(sent)} writes sent, {len(body)} expected')
+        else:
+            late = [f - w for (f, *_), (w, *_) in zip(bus.opl[k:], want)]
+            print(f'vgm: {len(body)} writes over {want[-1][0]:.0f} frames, timing spread {max(late) - min(late):.2f}')
+            if max(late) - min(late) > 2:
+                ok = False
+                print('VGM timing is wrong')
     if o.psg:
         notes, low4, tone = [], 0, 0
         for at, v in bus.psg + [(frame, 0x9F)]:

@@ -33,7 +33,7 @@ the compiler. What it gets is access to the whole machine.
 | `include/k2.h` | every call, for your programs |
 | `src/k2.c` | the core: memory, I/O, text, time |
 | `src/k2drv.asm` | 65816: startup, native mode, flat memory, interrupts, text |
-| `src/audio/` | `k2_psg.c`, `k2_sid.c`, `k2_midi.c` (SAM2695), `k2_mp3.c` and its 65816 driver |
+| `src/audio/` | `k2_psg.c`, `k2_sid.c`, `k2_midi.c` (SAM2695), `k2_opl.c` (OPL3), `k2_mp3.c` and its 65816 driver |
 | `src/gfx/` | `k2_gfx.c` (bitmap), `k2_sprite.c`, `k2_tile.c` |
 | `src/input/` | `k2_input.c`: keyboards and joysticks |
 | `src/fat/` | `k2_file.c` and the 65816 SD card and FAT32 drivers |
@@ -102,6 +102,7 @@ Then add what the program needs:
 | PSG sound effects | `init_psg()`, `psg_play()` | `psg_update()` |
 | SID | `init_sid()`, `sid_voice()`, `sid_note()` | |
 | Synth notes and songs | `init_midi()`, `midi_play()` | `midi_update()` |
+| OPL3 notes and VGM songs | `init_opl()`, `opl_note()`, `vgm_play()` | `vgm_update()` |
 | Keyboard and joysticks | `init_input()` | `input_update()` |
 
 - **More source files:** oscar64 does not link object files. A header names its own
@@ -267,6 +268,31 @@ if (load_file("TUNE.BLOB", K2_MUSIC, 0x20000) && midi_play(K2_MUSIC, file_size()
 Make songs with `python3 tools/smf2blob.py tune.mid -o TUNE.BLOB` (an unmodified
 copy from Core2Test). A late frame does not slow the music down. See
 `examples/midi`, which plays `RUDOLPH.BLOB` if it is on the card.
+
+## OPL3 and VGM songs
+
+```c
+init_opl();
+opl_note(0, 440);                       // 18 voices, a simple piano at first
+opl_release(0);                         // later: let it fade
+
+if (load_file("SONG.VGM", K2_MUSIC, 0x40000) && vgm_play(K2_MUSIC, file_size(), true))
+    while (vgm_update())                // once per frame; true: loop for ever
+        wait_frame();
+```
+
+`opl_voice` takes the register values of an AdLib instrument, and `opl_write`
+reaches everything else. VGM songs must be for the OPL2 or OPL3 (YM3812, YM3526 or
+YMF262). Many `.vgm` files are for other chips, and `vgm_play` refuses those. A
+`.vgz` file is compressed: `gunzip -c song.vgz > SONG.VGM` on a PC. A song uses the
+whole chip, so play effects on the PSG or SID.
+
+`examples/opl` plays notes on four sounds and then `SONG.VGM`, an original song.
+`examples/vgm` plays `PRELUDE.VGM`, a new arrangement of Bach's Prelude in C, whole or
+with only half of the voices. Copy the songs to the card, or your own under the same
+names. The scripts beside them made both, and both are under k2lib's license.
+On a K2, notes from 262 to 3520 Hz were in tune by microphone. `SONG.VGM` and seven
+other OPL3 songs played, and voices 0-8 and 9-17 were each heard on their own.
 
 ## Sound test
 

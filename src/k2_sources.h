@@ -10,3 +10,4 @@
 #pragma compile("audio/k2_psg.c")
 #pragma compile("audio/k2_sid.c")
 #pragma compile("audio/k2_midi.c")
+#pragma compile("audio/k2_opl.c")

@@ -237,6 +237,29 @@ void sid_pitch(char voice, unsigned hz);        // change it without starting ag
 void sid_release(char voice);                   // let it fade
 void sid_write(char chip, char reg, char value);    // any register, chip 0 or 1
 
+// YMF262 (OPL3) FM synth: 18 voices, 0 to 17. Works alongside all of the above.
+// A voice is two operators: the modulator bends the carrier, which is what you
+// hear. Each has five register values, in the usual order of AdLib instruments:
+struct K2OplVoice
+{
+	char	modulator[5];           // $20 multiplier, $40 level, $60 attack and
+	char	carrier[5];             // decay, $80 sustain and release, $E0 waveform
+	char	feedback;               // $C0
+};
+
+void init_opl(void);                // all quiet, every voice a simple piano
+void opl_voice(char voice, const K2OplVoice * sound);
+void opl_note(char voice, unsigned hz);     // start, up to 6200 Hz
+void opl_pitch(char voice, unsigned hz);    // change it without starting again
+void opl_release(char voice);               // let it fade
+void opl_write(unsigned reg, char value);   // any register, 0 to $1FF
+
+// VGM songs for the OPL2 or OPL3, loaded to flat RAM. Needs init_opl(). The song has
+// the whole chip: leave the opl_ calls alone until it ends, then set voices again.
+bool vgm_play(far_t song, unsigned long size, bool loop);   // false if it is not one
+bool vgm_update(void);              // once per frame; false when the song has ended
+void vgm_stop(void);
+
 // Restart the K2, for leaving a program. Does not return.
 void k2_reset(void);
 

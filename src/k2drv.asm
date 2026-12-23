@@ -43,6 +43,10 @@ COLS       = 80
 ROWS       = 60
 ROW_BYTES  = COLS * 2
 SCR_BYTES  = ROW_BYTES * ROWS
+OPL_LOW    = $f01580             ; register number, lower half
+OPL_DATA   = $f01581
+OPL_HIGH   = $f01582             ; register number, upper half
+
 TEXT_ADDR  = $100000            ; both planes in one bank: mvn needs that
 COLOR_ADDR = $105000
 
@@ -75,6 +79,7 @@ all16   .macro
         jmp get_frames          ; $202a
         jmp wait_frame          ; $202d
         jmp halt                ; $2030
+        jmp vgm_run             ; $2033
 
 ; ------------------------------------------------------------------
 ; Known state whatever launched us, then the C startup in emulation mode.
@@ -495,6 +500,136 @@ wait_frame
 _wait   cmp frames
         beq _wait
 _done   rts
+
+; ------------------------------------------------------------------
+; VGM: send OPL writes up to the next wait. ARG+0 song position (3), moved on;
+; ARG+3 end of the song (3). Result in ARG+6 (2): samples to wait, 0 at the end.
+; Commands for other chips are skipped; an unknown one ends the song.
+; The chip wants 2.2 us between writes, and _get alone takes longer than that.
+; ------------------------------------------------------------------
+vgm_run
+_next   lda ARG+0
+        cmp ARG+3
+        lda ARG+1
+        sbc ARG+4
+        lda ARG+2
+        sbc ARG+5
+        bcs _end
+        jsr _get
+        cmp #$5e                ; OPL3, lower half
+        beq _low
+        cmp #$5f                ; OPL3, upper half
+        beq _high
+        cmp #$61
+        beq _wait
+        cmp #$5a                ; OPL2
+        beq _low
+        cmp #$5b                ; OPL
+        beq _low
+        cmp #$62
+        beq _60th
+        cmp #$63
+        beq _50th
+        cmp #$67
+        beq _block
+        tax
+        lsr a
+        lsr a
+        lsr a
+        lsr a
+        cmp #$7
+        beq _short
+        cmp #$8
+        beq _dac
+        tay
+        lda _length,y
+        cpx #$4f                ; the two that do not follow the table
+        beq _one
+        cpx #$50
+        beq _one
+        tay
+        beq _end                ; $66, or unknown
+_skip   jsr _get
+        dey
+        bne _skip
+        bra _next
+_one    jsr _get
+        bra _next
+
+_end    stz ARG+6
+        stz ARG+7
+        rts
+
+_low    jsr _get
+        sta OPL_LOW
+        bra _data
+_high   jsr _get
+        sta OPL_HIGH
+_data   jsr _get
+        sta OPL_DATA
+        bra _next
+
+_wait   jsr _get
+        sta ARG+6
+        jsr _get
+        sta ARG+7
+        ora ARG+6
+        beq _on
+        rts
+_on     jmp _next               ; no wait at all
+_60th   lda #<735
+        ldx #>735
+        bra _set
+_50th   lda #<882
+        ldx #>882
+        bra _set
+_short  txa                     ; $70-$7f: 1 to 16
+        and #$0f
+        inc a
+        ldx #0
+        bra _set
+_dac    txa                     ; $80-$8f: a sample for another chip, 0 to 15
+        and #$0f
+        beq _on
+        ldx #0
+_set    sta ARG+6
+        stx ARG+7
+        rts
+
+_block  jsr _get                ; $67 $66 type, 4-byte size, data
+        jsr _get
+        jsr _get
+        sta ARG+6
+        jsr _get
+        sta ARG+7
+        jsr _get
+        tax
+        jsr _get
+        cmp #0
+        bne _end
+        clc
+        lda ARG+0
+        adc ARG+6
+        sta ARG+0
+        lda ARG+1
+        adc ARG+7
+        sta ARG+1
+        txa
+        adc ARG+2
+        bcs _end
+        sta ARG+2
+        jmp _next
+
+_get    lda [ARG]
+        inc ARG+0
+        bne +
+        inc ARG+1
+        bne +
+        inc ARG+2
++       rts
+
+; bytes after the command, by its first digit; 0 ends the song
+_length .byte 0, 0, 0, 1, 2, 2, 0, 0, 0, 0, 2, 2, 3, 3, 4, 4
 
 ; ------------------------------------------------------------------
 flat_on .byte 0

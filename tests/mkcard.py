@@ -85,6 +85,28 @@ subprocess.run([sys.executable, os.path.join(here, '../tools/smf2blob.py'), mid,
                check=True, stdout=subprocess.DEVNULL)
 put('TUNE.BLOB', open(song, 'rb').read())
 put('SONG.BLOB', open(song, 'rb').read())
+# Songs for the OPL3: the example's, and one with what a player can trip over: OPL2 and
+# OPL commands, other chips' commands, a data block, every kind of wait, no end mark.
+subprocess.run([sys.executable, os.path.join(here, '../examples/opl/mkvgm.py'), os.path.join(d, 'SONG.VGM')],
+               check=True)
+put('SONG.VGM', open(os.path.join(d, 'SONG.VGM'), 'rb').read())
+subprocess.run([sys.executable, os.path.join(here, '../examples/vgm/mkprelude.py'), os.path.join(d, 'PRELUDE.VGM')],
+               check=True)
+put('PRELUDE.VGM', open(os.path.join(d, 'PRELUDE.VGM'), 'rb').read())
+vgm = bytearray(0x80)
+for i in range(60):
+    vgm += bytes([0x5E, 0x40, i, 0x5F, 0x43, i, 0x5A, 0x41, i, 0x5B, 0x42, i])
+    vgm += b'\x61\0\0' + b'\x50\x9F' + b'\x4F\xFF' + b'\x52\x5E\x5F' + b'\xA0\x5E\x66' + b'\xC0\x66\x66\x66'
+    vgm += b'\xE0\x5E\x66\x5E\x66' + b'\x31\x66' + b'\x80' + b'\x8F' + b'\x70' + b'\x7F'     # 32 samples
+    if i == 30:
+        vgm += b'\x67\x66\0' + (300).to_bytes(4, 'little') + b'\x5E' * 300
+    vgm += (b'\x62' + b'\x61' + (703).to_bytes(2, 'little')) if i % 2 else (b'\x63' + b'\x61' + (556).to_bytes(2, 'little'))
+tag = len(vgm)
+vgm += b'Gd3 \0\1\0\0' + b'^\0' * 40
+for at, v in ((0, 0x206D6756), (4, len(vgm) - 4), (8, 0x151), (0x14, tag - 0x14), (0x34, 0x4C), (0x50, 1)):
+    vgm[at:at + 4] = v.to_bytes(4, 'little')
+open(os.path.join(d, 'TEST.VGM'), 'wb').write(vgm)
+put('TEST.VGM', vgm)
 # Two seconds of 22,050 Hz, 16-bit mono.
 with wave.open(os.path.join(d, 'SONG.WAV'), 'wb') as w:
     w.setparams((1, 2, 22050, 0, 'NONE', ''))
