@@ -1,7 +1,7 @@
 ; ------------------------------------------------------------------
 ; What fat/k2_write.c needs from the card: one sector at a time, and the
-; list of a folder. Part of k2file.asm, and written for k2lib; fat32.asm and
-; sdcard.asm beside it are read-only copies.
+; list of a folder. Part of k2file.asm, and written for k2lib. fat32.asm and
+; sdcard.asm beside it are unmodified copies, and can only read the card.
 ; ------------------------------------------------------------------
         .section code
 

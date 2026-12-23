@@ -58,7 +58,7 @@ Copy `mygame/build/main.pgz` to the SD card and start it.
 | File in `prebuilt/` | What it is | In your program |
 | --- | --- | --- |
 | `k2drv.bin` | startup, native mode, flat memory, interrupts, text | always |
-| `k2file.bin` | SD card and FAT32 | if it calls `init_sd()` |
+| `k2file.bin` | SD card: reading and writing files, folders | if it calls `init_sd()` |
 | `k2mp3.bin` | MP3 playback | if it calls `init_mp3()` |
 
 You never load these yourself: the compiler puts them inside your `.pgz`. They

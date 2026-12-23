@@ -173,7 +173,8 @@ delete_file("old.txt");
   2026-01-01, because the K2's clock is not read.
 
 `examples/files` browses the card. On a K2 it went in and out of folders, and saved and
-deleted a note. The rest is tested on card images, with `fsck.fat` and with the power cut after every write.
+deleted a note. The rest is tested on card images, with `fsck.fat` and with the power
+cut after every write.
 **Back up a card before you try your own writing code.**
 
 ## MP3 and WAV
@@ -407,7 +408,10 @@ the K2 for every key on the built-in and a PS/2 keyboard, and both joystick port
 `examples/sid`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
 `hello.pgz` also starts from the SD card. `examples/music`: scales on the PSG, SID and
 SAM2695 were in tune by microphone, and `SONG.MP3` and a 22.05 kHz stereo WAV played
-with no late frame. Left and right have not been confirmed by ear.
+with no late frame. Left and right have not been confirmed by ear. `examples/opl`,
+`examples/vgm` and `examples/files` also ran on the K2, see OPL3 and Files above.
+`tests/writetest.c` has run in emulation only. It writes many files, so do not run it
+on a card you care about.
 
 `tests/run.sh` also needs mkfs.fat, mtools, Pillow, and files from the author's
 other projects: a 65816 core (`K2_CPU_DIR`) and a few Core2Test samples.
