@@ -10,7 +10,7 @@
 ;   - returns the same way; A/X/Y are clobbered
 ;   - arguments and results go through ARG ($E0-$E7)
 ;
-; The jump table order is an ABI shared with include/k2.c. Append only.
+; The jump table order is an ABI shared with k2.c. Append only.
 ; ------------------------------------------------------------------
         .cpu "65816"
         .autsiz

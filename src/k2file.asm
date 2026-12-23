@@ -9,7 +9,7 @@
 ; init_mp3(). build.sh writes the two parts to k2file.bin and k2mp3.bin.
 ;
 ; Same calling contract as k2drv.asm. Direct page $E8-$FC is private.
-; The jump table order is an ABI shared with include/k2_file.c and k2_mp3.c. Append only.
+; The jump table order is an ABI shared with fat/k2_file.c and audio/k2_mp3.c. Append only.
 ;
 ; src/audio/vs1053b.asm is an unmodified copy from Core2Test, and
 ; src/fat/*.asm from Core2Test-mmu. build.sh assembles

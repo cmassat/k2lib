@@ -2,7 +2,7 @@
 #ifndef K2_INTERNAL_H
 #define K2_INTERNAL_H
 
-#include "k2.h"
+#include <k2.h>
 
 // Argument block shared with src/k2drv.asm. Everything is volatile because
 // the compiler cannot see the driver reading it.

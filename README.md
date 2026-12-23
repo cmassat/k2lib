@@ -21,13 +21,13 @@ the compiler. What it gets is access to the whole machine.
 | Where | What |
 | --- | --- |
 | `include/k2.h` | every call, for your programs |
-| `include/k2.c` | the core: memory, I/O, text, time |
-| `include/k2_file.c`, `k2_mp3.c` | SD card files; MP3 and WAV |
-| `include/k2_gfx.c`, `k2_sprite.c`, `k2_tile.c` | bitmap, sprites, tile maps |
-| `include/k2_psg.c`, `k2_sid.c`, `k2_midi.c` | PSG, SID, SAM2695 |
-| `include/k2_input.c` | keyboards and joysticks |
+| `src/k2.c` | the core: memory, I/O, text, time |
 | `src/k2drv.asm` | 65816: startup, native mode, flat memory, interrupts, text |
-| `src/k2file.asm`, `src/fat/`, `src/audio/` | 65816: SD card, FAT32 and MP3 |
+| `src/audio/` | `k2_psg.c`, `k2_sid.c`, `k2_midi.c` (SAM2695), `k2_mp3.c` and its 65816 driver |
+| `src/gfx/` | `k2_gfx.c` (bitmap), `k2_sprite.c`, `k2_tile.c` |
+| `src/input/` | `k2_input.c`: keyboards and joysticks |
+| `src/fat/` | `k2_file.c` and the 65816 SD card and FAT32 drivers |
+| `src/k2file.asm` | 65816: joins the SD card and MP3 drivers to the C code |
 
 ## Use it in your own program
 
@@ -298,7 +298,7 @@ Drawing on the bitmap is what costs most, so redraw only what has changed.
 
 1. Append a `jmp` to the table in `src/k2drv.asm`; never reorder it.
 2. Return with 8-bit A/X/Y, `D = 0`, `DBR = 0`.
-3. Add the wrapper in the `include/k2*.c` file it belongs to. If the driver touches memory through a
+3. Add the wrapper in the `k2*.c` file it belongs to. If the driver touches memory through a
    caller's pointer, use `DRIVER_READS` / `DRIVER_WRITES`. Without them the
    compiler keeps stale copies of the caller's variables.
 

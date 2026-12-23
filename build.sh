@@ -30,7 +30,7 @@ for part in file mp3; do
     64tass -q -Wall -Wno-portable -b -Wno-strict-bool -Wno-implied-reg -D sd.SD_WAIT=1 --output-section=$part \
         --list="$out/k2$part.lst" -o "$out/k2$part.bin" "$root/src/k2file.asm"
 done
-"$OSCAR64" -n "$opt" -tm=x16 -tf=bin -i="$root/include" -i="$out" -o="$out/$name.bin" "$src"
+"$OSCAR64" -n "$opt" -tm=x16 -tf=bin -i="$root/include" -i="$root/src" -i="$out" -o="$out/$name.bin" "$src"
 python3 "$root/tools/check816.py" "$out/$name.asm"
 python3 "$root/tools/mkpgz.py" "$out/$name.bin" "$out/k2drv.bin" "$out/$name.pgz"
 echo "built $out/$name.pgz"

@@ -252,16 +252,6 @@ void k2_puts(const char * str);
 #define exit(n)	k2_halt()
 #define abort()	k2_halt()
 
-// Only what a program uses ends up in it.
-#pragma compile("k2.c")
-#pragma compile("k2_file.c")
-#pragma compile("k2_mp3.c")
-#pragma compile("k2_input.c")
-#pragma compile("k2_gfx.c")
-#pragma compile("k2_sprite.c")
-#pragma compile("k2_tile.c")
-#pragma compile("k2_psg.c")
-#pragma compile("k2_sid.c")
-#pragma compile("k2_midi.c")
+#include "k2_sources.h"         // in src/: the files to compile with it
 
 #endif
