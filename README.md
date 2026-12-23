@@ -5,44 +5,77 @@ C for the Wildbits / Foenix **F256K2 (Core2x, 65816)** with an unmodified
 ordinary 8-bit code. A small 65816 driver, assembled by 64tass and embedded in
 the program, does what C cannot: native mode, 24-bit memory, interrupts, text.
 
-**Status (2026-12-23):** loaded over the debug port, these run on a K2: `hello`,
-`examples/mp3`, `tests/filetest.c` and `tests/mp3stop.c` at `-O2`, and
-`tests/selftest.c` at `-O0` to `-O3`. All pass in emulation at `-O0` to `-O3`
-(`tests/run.sh`), which checks the bytes sent to the VS1053b; the
-sound was confirmed on the K2 by ear and microphone. `examples/input` passed on
-the K2 for every key on the built-in and a PS/2 keyboard, and both joystick ports
-(PS/2 Shift and number pad characters: emulation only).
-`tests/gfxtest.c`, `tests/spritetest.c`, `tests/tiletest.c`, `tests/psgtest.c`,
-`examples/sprites`, `examples/tiles`, `examples/game`, `examples/midi`,
-`examples/sid`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
-`hello.pgz` also starts from the SD card. WAV playback is untested.
+## Use it in your own program
 
-## Build and run
+k2lib stays in its own folder. Your program has one `#include`, and one script
+builds it.
+
+**1. Set up once.** Install [64tass](https://tass64.sourceforge.net/) and
+Python 3, put oscar64 beside k2lib, and build it:
 
 ```sh
-make -C ../../oscar64/make compiler      # once
-./build.sh                               # examples/hello -> build/hello.pgz
-./build.sh -O3 path/to/program.c         # -O0 to -O3, default -O2
-./deploy.sh /dev/ttyUSB2                 # upload build/hello.pgz to RAM and run
-./deploy.sh program /dev/ttyUSB2
-./tests/run.sh                           # self test in the emulator
+git clone https://github.com/drmortalwombat/oscar64
+make -C oscar64/make compiler
+git clone <this repository> k2lib
 ```
 
-Set `OSCAR64` if the compiler is elsewhere. `deploy.sh` uses
-`../Core2Test/tools`, and leaves the board on the RAM boot LUT.
+If oscar64 is somewhere else, set `OSCAR64=/path/to/oscar64/bin/oscar64`.
+
+**2. Write a program**, `mygame/main.c`:
 
 ```c
 #include <k2.h>
 
 int main(void)
 {
-    init_native_mode();
-    init_flat_mem();
     init_text();
-    puts("HELLO, WILDBITS K2!");
+    init_input();
+    printf("Hello from my game!\n");
+
+    while (!key_down(K2_KEY_STOP))
+    {
+        wait_frame();           // 60 times a second
+        input_update();
+        // your game goes here
+    }
+    k2_reset();                 // back to BASIC
     return 0;
 }
 ```
+
+**3. Build it:**
+
+```sh
+K2_OUT=$PWD/mygame/build k2lib/build.sh mygame/main.c      # -O0 to -O3 before the name
+```
+
+**4. Run it.** Copy `mygame/build/main.pgz` to the SD card and start it from the
+K2. Or load it over the USB debug port, with
+[FoenixMgr](https://github.com/pweingar/FoenixMgr) beside k2lib:
+
+```sh
+k2lib/deploy.sh mygame/build/main.pgz /dev/ttyUSB2
+k2lib/deploy.sh --flash /dev/ttyUSB2        # afterwards, then power-cycle: BASIC again
+```
+
+Then add what the program needs:
+
+| To get | Start with | Every frame |
+| --- | --- | --- |
+| Graphics, sprites, tile maps | `init_bitmap()` | move or scroll things |
+| Files from the SD card | `init_sd()` | |
+| MP3 music | `init_sd()`, `init_mp3()`, `stream_mp3()` | `mp3_update()` |
+| PSG sound effects | `init_psg()`, `psg_play()` | `psg_update()` |
+| SID | `init_sid()`, `sid_voice()`, `sid_note()` | |
+| Synth notes and songs | `init_midi()`, `midi_play()` | `midi_update()` |
+| Keyboard and joysticks | `init_input()` | `input_update()` |
+
+- **More source files:** oscar64 does not link object files. A header names its own
+  source file with `#pragma compile("enemy.c")`, and including it is enough.
+- **Size:** code, variables, heap and C stack share 32 KB, `$4000-$BFFF`.
+  Pictures, songs and maps go in flat RAM, see Memory below.
+- **Start from an example:** `examples/hello` is the smallest, `examples/game`
+  uses nearly everything. `./build.sh examples/game/game.c && ./deploy.sh game`
 
 `include/k2.h` lists every call. Each `init_` call runs the earlier ones if needed.
 
@@ -247,6 +280,23 @@ Drawing on the bitmap is what costs most, so redraw only what has changed.
 
 `tests/run_autotest.py` runs an oscar64 autotest in native mode, to recheck
 the compiler after an update.
+
+## Tested
+
+On 2026-12-23, loaded over the debug port, these run on a K2: `hello`,
+`examples/mp3`, `tests/filetest.c` and `tests/mp3stop.c` at `-O2`, and
+`tests/selftest.c` at `-O0` to `-O3`. All pass in emulation at `-O0` to `-O3`
+(`tests/run.sh`), which checks the bytes sent to the VS1053b; the
+sound was confirmed on the K2 by ear and microphone. `examples/input` passed on
+the K2 for every key on the built-in and a PS/2 keyboard, and both joystick ports
+(PS/2 Shift and number pad characters: emulation only).
+`tests/gfxtest.c`, `tests/spritetest.c`, `tests/tiletest.c`, `tests/psgtest.c`,
+`examples/sprites`, `examples/tiles`, `examples/game`, `examples/midi`,
+`examples/sid`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
+`hello.pgz` also starts from the SD card. WAV playback is untested.
+
+`tests/run.sh` also needs mkfs.fat, mtools, Pillow, and files from the author's
+other projects: a 65816 core (`K2_CPU_DIR`) and a few Core2Test samples.
 
 ## License
 

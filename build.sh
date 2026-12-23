@@ -13,7 +13,10 @@ esac
 src=${1:-$root/examples/hello/hello.c}
 name=$(basename "$src"); name=${name%.*}
 out=${K2_OUT:-$root/build}
-OSCAR64=${OSCAR64:-$root/../../oscar64/bin/oscar64}
+if [ -z "${OSCAR64:-}" ]; then              # beside this folder, or further up
+    OSCAR64=$root/../oscar64/bin/oscar64
+    [ -x "$OSCAR64" ] || OSCAR64=$root/../../oscar64/bin/oscar64
+fi
 
 [ -x "$OSCAR64" ] || {
     echo "oscar64 not found at $OSCAR64" >&2
