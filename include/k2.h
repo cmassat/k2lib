@@ -205,6 +205,21 @@ void psg_tone(char voice, unsigned hz, char volume);    // until changed
 void psg_play(char voice, const K2Note * notes);        // the list must stay in memory
 void psg_update(void);              // once per frame, plays the lists
 
+// SAM2695 General MIDI synth. Channels are 0 to 15; 9 is always drums. Notes and
+// velocities are 0 to 127, middle C is 60. Works alongside MP3 and PSG.
+#define K2_MUSIC	0x0c0000ul      // a good place for songs
+
+void init_midi(void);               // all quiet, every channel a piano
+void midi_instrument(char channel, char program);   // 0 piano, 40 violin, 56 trumpet...
+void midi_note(char channel, char note, char velocity);     // velocity 0 ends the note
+void midi_control(char channel, char control, char value);  // 7 volume, 10 pan
+void midi_send(char b);             // one raw MIDI byte
+
+// Songs made from .mid files by tools/smf2blob.py and loaded to flat RAM.
+bool midi_play(far_t song, unsigned long size);     // false if it is not a song
+bool midi_update(void);             // once per frame; false when the song has ended
+void midi_stop(void);
+
 // Restart the K2, for leaving a program. Does not return.
 void k2_reset(void);
 

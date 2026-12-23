@@ -73,6 +73,15 @@ game() {
     return $r
 }
 
+midi() {
+    mkdir -p "$K2_OUT"
+    { echo '#define SONG "TUNE.BLOB"'; cat examples/midi/midi.c; } >"$K2_OUT/midi.c"
+    build "$K2_OUT/midi.c" || return 1
+    emu midi --steps 25001 --frames 1700 --sd build/card/plain/card.img \
+        --midi build/card/plain/TUNE.BLOB --expect 'PLAYING TUNE.BLOB' --expect 'DONE AFTER'
+    return $r
+}
+
 # The test song is 4 s long, so play 1 s at a time here.
 mp3stop() {
     mkdir -p "$K2_OUT"
@@ -119,7 +128,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file mp3 mp3stop input gfx sprites tiles game'
+groups='base file mp3 mp3stop input gfx sprites tiles game midi'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

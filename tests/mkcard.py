@@ -70,6 +70,19 @@ png, pic = os.path.join(d, 'testcard.png'), os.path.join(d, 'TESTCARD.K2P')
 subprocess.run([sys.executable, os.path.join(here, 'mktestcard.py'), png], check=True)
 subprocess.run([sys.executable, os.path.join(here, '../tools/mkpic.py'), png, pic], check=True)
 put('TESTCARD.K2P', open(pic, 'rb').read())
+# A tune with a long rest, so that the player's 2-byte waits are used as well.
+track = b'\0\xC0\x0B'
+for k in range(16):
+    note = 60 + (0, 4, 7, 12)[k % 4]
+    track += b'\0' + bytes([0x90, note, 90]) + b'\0' + bytes([0x99, 42, 70])
+    track += bytes([24, 0x80, note, 0]) + (b'\x8C\x40' if k == 7 else b'\0') + bytes([0x89, 42, 0])
+track += b'\0\xFF\x2F\0'
+mid, song = os.path.join(d, 'song.mid'), os.path.join(d, 'TUNE.BLOB')
+with open(mid, 'wb') as f:
+    f.write(b'MThd\0\0\0\6\0\0\0\1\0\x60MTrk' + len(track).to_bytes(4, 'big') + track)
+subprocess.run([sys.executable, os.path.join(here, '../tools/smf2blob.py'), mid, '-o', song],
+               check=True, stdout=subprocess.DEVNULL)
+put('TUNE.BLOB', open(song, 'rb').read())
 with open(os.path.join(d, 'expect.txt'), 'w') as f:
     for name, n, asked in files:
         data = rng.randbytes(n)

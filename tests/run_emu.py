@@ -96,6 +96,7 @@ class Bus:
         self.pc = 0
         self.sound = []
         self.psg = []                   # (frame, byte)
+        self.midi = []                  # (frame, byte)
         self.ps2 = deque([0x1C, 0x1C])  # left over from before the program ran
         self.keys, self.matrix = deque(), bytearray(row << 4 if not n else 0
                                                     for row in range(8) for n in range(2))
@@ -154,7 +155,7 @@ class Bus:
             if not self.keys:
                 raise Fault('keyboard FIFO read while empty')
             return self.keys.popleft()
-        if m is self.io and i in (0x1622, 0x1700, 0x1704, 0x1705):
+        if m is self.io and i in (0x1622, 0x1DA4, 0x1DA5, 0x1700, 0x1704, 0x1705):
             return 0
         return m[i]
 
@@ -183,6 +184,8 @@ class Bus:
             self.ps2.clear()
         if m is self.io and i == 0x1707:
             self.sound.append((self.frame, v))
+        if m is self.io and i == 0x1DA1:
+            self.midi.append((self.frame, v))
         if m is self.io and i == 0x1608:
             self.psg.append((self.frame, v))
         m[i] = v
@@ -281,6 +284,7 @@ def main():
     ap.add_argument('--rate', type=int, default=16000, help='its bytes per second')
     ap.add_argument('--input', default='', help='FRAME:key|joy|ps2:N:0|1, comma separated')
     ap.add_argument('--psg', help='HZ@FRAMES,... voice 0 must play these notes')
+    ap.add_argument('--midi', help='this song must be sent to the synth, on time')
     ap.add_argument('--picture', help='must end showing exactly this .k2p file')
     ap.add_argument('--save', help='write the bitmap and its colours to this .k2p file')
     ap.add_argument('--png', help='draw the bitmap and sprites as an image (needs Pillow)')
@@ -338,6 +342,26 @@ def main():
         if t in screen:
             ok = False
             print('unwanted:', t)
+    if o.midi:
+        d, p, at, want = open(o.midi, 'rb').read(), 7, 0, []
+        while p < len(d):
+            gap, p = d[p], p + 1
+            if gap == 255:
+                gap, p = d[p] | d[p + 1] << 8, p + 2
+            n, at, p = d[p] | d[p + 1] << 8, at + gap, p + 2
+            want += [(at, v) for v in d[p:p + n]]
+            p += n
+        sent, body = bytes(v for _, v in bus.midi), bytes(v for _, v in want)
+        k = sent.find(body)
+        if k < 0:
+            ok = False
+            print(f'MIDI data differs: {len(sent)} bytes sent, {len(body)} expected')
+        else:
+            late = [f - w for (f, _), (w, _) in zip(bus.midi[k:], want)]
+            print(f'midi: {len(body)} bytes over {want[-1][0]} frames, timing spread {max(late) - min(late)}')
+            if max(late) - min(late) > 1:
+                ok = False
+                print('MIDI timing is wrong')
     if o.psg:
         notes, low4, tone = [], 0, 0
         for at, v in bus.psg + [(frame, 0x9F)]:

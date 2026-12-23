@@ -13,7 +13,7 @@ sound was confirmed on the K2 by ear and microphone. `examples/input` passed on
 the K2 for every key on the built-in and a PS/2 keyboard, and both joystick ports
 (PS/2 Shift and number pad characters: emulation only).
 `tests/gfxtest.c`, `tests/spritetest.c`, `tests/tiletest.c`, `tests/psgtest.c`,
-`examples/sprites`, `examples/tiles`, `examples/game`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
+`examples/sprites`, `examples/tiles`, `examples/game`, `examples/midi`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
 `hello.pgz` also starts from the SD card. WAV playback is untested.
 
 ## Build and run
@@ -164,6 +164,23 @@ psg_update();                           // once per frame
 
 `psg_tone` holds one note until told otherwise. All of it mixes with MP3 music.
 
+## SAM2695 synth
+
+```c
+init_midi();
+midi_instrument(0, 40);                 // channel 0 is a violin
+midi_note(0, 60, 100);                  // middle C on, midi_note(0, 60, 0) is off
+midi_note(9, 38, 100);                  // channel 9 is always drums
+
+if (load_file("TUNE.BLOB", K2_MUSIC, 0x20000) && midi_play(K2_MUSIC, file_size()))
+    while (midi_update())               // once per frame
+        wait_frame();
+```
+
+Make songs with `python3 tools/smf2blob.py tune.mid -o TUNE.BLOB` (an unmodified
+copy from Core2Test). A late frame does not slow the music down. See
+`examples/midi`, which plays `RUDOLPH.BLOB` if it is on the card.
+
 ## Everything together
 
 `examples/game` flies over a scrolling landscape collecting coins, with an MP3
@@ -190,7 +207,7 @@ Drawing on the bitmap is what costs most, so redraw only what has changed.
 | `$E000-$FFFF` | RAM copy of flash, with the native vectors |
 | `$010000-$011FFF` | scratch during `init_flat_mem` only |
 | `$040000-$052BFF` | bitmap, once `init_bitmap` or `show_bitmap` is called |
-| `$060000-$0FFFFF` | free; suggested: `K2_SPRITES` `$060000`, `K2_TILES` `$080000`, `K2_MAPS` `$0A0000` |
+| `$060000-$0FFFFF` | free; suggested: `K2_SPRITES` `$060000`, `K2_TILES` `$080000`, `K2_MAPS` `$0A0000`, `K2_MUSIC` `$0C0000` |
 | `$100000-$107580` | text and colour planes |
 
 ## Rules
