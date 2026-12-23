@@ -58,7 +58,7 @@ __noinline unsigned long read_file_far(far_t dst, unsigned long len)
 	fargs.near = (unsigned)len;
 	bargs.b[5] = (char)(len >> 16);
 	__asm volatile { jsr 0xc006 }
-	return fargs.near | ((unsigned long)bargs.b[5] << 16);
+	return fargs.near | ((unsigned long)(bargs.b[5]) << 16);
 }
 
 __noinline void close_file(void)
