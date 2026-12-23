@@ -83,6 +83,25 @@ midi() {
 }
 
 # What is left in the registers after the last chord: 659 Hz, released.
+# Keys: 3, 5, 6 are F7, F3, F5; 59 and 8 are 2 and 3; 54 TAB, 60 SPACE, 65 right, 12 Z.
+music() {
+    build examples/music/music.c || return 1
+    c=build/card/plain
+    emu music --steps 25001 --frames 300 --input 30:key:60:1,33:key:60:0 --expect 'ALL 3 TONE VOICES' \
+        --psg 262@18,294@18,330@18,349@18,392@18,440@18,494@18,523@18
+    # SID saw on the right only: Z held is C4, 262 Hz, on voice 3 and not on voice 0.
+    emu music --steps 25001 --frames 120 --expect SAW --expect 'SPEAKER  RIGHT' --io 1500=fd --io 1501=11 --io 1504=21 --io 1401=00 \
+        --input 30:key:5:1,33:key:5:0,40:key:65:1,43:key:65:0,50:key:54:1,53:key:54:0,60:key:54:1,63:key:54:0,80:key:12:1
+    emu music --steps 25001 --frames 400 --sd $c/card.img --sound $c/SONG.WAV --rate 44100 \
+        --input 30:key:3:1,33:key:3:0,40:key:59:1,43:key:59:0 --expect 'SONG FINISHED'
+    emu music --steps 25001 --frames 1100 --sd $c/card.img --midi $c/TUNE.BLOB \
+        --input 30:key:3:1,33:key:3:0,40:key:8:1,43:key:8:0 --expect 'SONG FINISHED'
+    # The MP3 stays on time while the synth is played.
+    emu music --steps 25001 --frames 500 --sd $c/card.img --expect 'NOT ON THE CARD: SONG.MP3' \
+        --input 30:key:3:1,33:key:3:0,40:key:56:1,43:key:56:0
+    return $r
+}
+
 sid() {
     build examples/sid/sid.c || return 1
     emu sid --frames 900 --expect 'SID DONE' --io 140e=3f --io 140f=2d --io 1412=40 \
@@ -136,7 +155,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file mp3 mp3stop input gfx sprites tiles game midi sid'
+groups='base file mp3 mp3stop input gfx sprites tiles game midi sid music'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

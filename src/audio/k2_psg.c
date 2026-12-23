@@ -16,7 +16,7 @@ __noinline void psg_tone(char voice, unsigned hz, char volume)
 			far_poke(PSG_BOTH, reg | (hz & 7));
 		else
 		{
-			unsigned	n = hz < 110 ? 1016 : (unsigned)(111861ul / hz);
+			unsigned	n = hz < 110 ? 1016 : (unsigned)((111861ul + hz / 2) / hz);
 			far_poke(PSG_BOTH, reg | (n & 15));
 			far_poke(PSG_BOTH, (char)(n >> 4));
 		}

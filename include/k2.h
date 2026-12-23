@@ -80,7 +80,8 @@ bool load_file(const char * name, far_t dst, unsigned long max);
 
 // MP3 and WAV playback from the SD card through the VS1053b. Call
 // mp3_update() at least every 4 frames (15 times a second), or playback falls
-// behind. Playing uses the one open file: open_file() or load_file() ends it.
+// behind. WAV: 16-bit, at most 22,050 Hz stereo; CD quality is too fast for the
+// 6 MHz core. Playing uses the one open file: open_file() or load_file() ends it.
 bool init_mp3(void);                // needs init_sd(); module goes to $0200
 bool stream_mp3(const char * name); // start; false: see file_error, mp3_error
 bool mp3_update(void);              // true until the end of the file

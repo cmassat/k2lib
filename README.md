@@ -148,6 +148,9 @@ if (init_sd() && init_mp3() && stream_mp3("song.mp3"))
 `mp3_update` feeds the VS1053b what the elapsed frames need, so call it at least
 every 4 frames. The rate comes from the file's header; 128 kbps is assumed if
 none is found. `stop_mp3` ends playback early, and so does opening another file.
+CD-quality WAV (44.1 kHz, 16-bit, stereo) is too much for the released 6 MHz
+core: it plays about 9% slow and leaves no time for the program. Use 22.05 kHz
+stereo or less, or an MP3.
 `init_mp3` copies a 3 KB module to `$0200`. See `examples/mp3`.
 `src/audio/vs1053b.asm` is an unmodified copy from Core2Test.
 
@@ -262,6 +265,12 @@ Make songs with `python3 tools/smf2blob.py tune.mid -o TUNE.BLOB` (an unmodified
 copy from Core2Test). A late frame does not slow the music down. See
 `examples/midi`, which plays `RUDOLPH.BLOB` if it is on the card.
 
+## Sound test
+
+`examples/music` turns the keyboard into a piano for the PSG, the SIDs and the
+SAM2695, over an MP3, a WAV or a MIDI song. Its
+[README](examples/music/README.md) lists the keys and what to listen for.
+
 ## Everything together
 
 `examples/game` flies over a scrolling landscape collecting coins, with an MP3
@@ -327,7 +336,9 @@ the K2 for every key on the built-in and a PS/2 keyboard, and both joystick port
 `tests/gfxtest.c`, `tests/spritetest.c`, `tests/tiletest.c`, `tests/psgtest.c`,
 `examples/sprites`, `examples/tiles`, `examples/game`, `examples/midi`,
 `examples/sid`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
-`hello.pgz` also starts from the SD card. WAV playback is untested.
+`hello.pgz` also starts from the SD card. `examples/music`: scales on the PSG, SID and
+SAM2695 were in tune by microphone, and `SONG.MP3` and a 22.05 kHz stereo WAV played
+with no late frame. Left and right have not been confirmed by ear.
 
 `tests/run.sh` also needs mkfs.fat, mtools, Pillow, and files from the author's
 other projects: a 65816 core (`K2_CPU_DIR`) and a few Core2Test samples.

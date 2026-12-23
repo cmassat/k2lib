@@ -3,7 +3,7 @@
 
 Writes DIR/card.img, DIR/expect.txt (one expected screen line per file) and
 DIR/bad.txt (the card sector holding the start of k2coremgr.pgz), and
-DIR/K2TEST.MP3 and DIR/TESTCARD.K2P (also on the card).
+DIR/K2TEST.MP3, DIR/SONG.WAV and DIR/TESTCARD.K2P (also on the card).
 The files have the names filetest.c asks for but made-up contents. One is
 fragmented, and the directory runs over several clusters.
 Needs mkfs.fat, mtools and Pillow.
@@ -13,6 +13,7 @@ import os
 import random
 import subprocess
 import sys
+import wave
 
 d, mbr = sys.argv[1], '--mbr' in sys.argv
 img, start = os.path.join(d, 'card.img'), 2048 if mbr else 0
@@ -83,6 +84,12 @@ with open(mid, 'wb') as f:
 subprocess.run([sys.executable, os.path.join(here, '../tools/smf2blob.py'), mid, '-o', song],
                check=True, stdout=subprocess.DEVNULL)
 put('TUNE.BLOB', open(song, 'rb').read())
+put('SONG.BLOB', open(song, 'rb').read())
+# Two seconds of 22,050 Hz, 16-bit mono.
+with wave.open(os.path.join(d, 'SONG.WAV'), 'wb') as w:
+    w.setparams((1, 2, 22050, 0, 'NONE', ''))
+    w.writeframes(rng.randbytes(88200))
+put('SONG.WAV', open(os.path.join(d, 'SONG.WAV'), 'rb').read())
 with open(os.path.join(d, 'expect.txt'), 'w') as f:
     for name, n, asked in files:
         data = rng.randbytes(n)
