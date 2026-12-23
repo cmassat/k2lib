@@ -678,7 +678,8 @@ __noinline void init_bitmap(void)
 
 static far_t bitmap_at(int x, int y)
 {
-	return K2_BITMAP + 320ul * (unsigned)y + (unsigned)x;
+	// 320 * y as 256 * y + 64 * y, much faster than a 32-bit multiply
+	return K2_BITMAP + ((unsigned long)(unsigned)y << 8) + (((unsigned)y << 6) + (unsigned)x);
 }
 
 // The engine only runs during vertical blank, so this takes up to a frame.
@@ -963,6 +964,78 @@ __noinline void tilemap_fill(char map, unsigned cell)
 		at += 128;
 		left -= n;
 	}
+}
+
+// ---- PSG: works like an SN76489 at 3.58 MHz. $D608 feeds left and right.
+
+#define PSG_BOTH	0xf01608ul
+#define CODEC		0xf01620ul
+
+static const K2Note	*	psg_notes[4];
+static char				psg_left[4];
+
+__noinline void psg_tone(char voice, unsigned hz, char volume)
+{
+	char	reg = 0x80 | (voice & 3) << 5;
+	if (volume)
+	{
+		if ((voice & 3) == 3)
+			far_poke(PSG_BOTH, reg | (hz & 7));
+		else
+		{
+			unsigned	n = hz < 110 ? 1016 : (unsigned)(111861ul / hz);
+			far_poke(PSG_BOTH, reg | (n & 15));
+			far_poke(PSG_BOTH, (char)(n >> 4));
+		}
+	}
+	far_poke(PSG_BOTH, reg | 0x10 | (15 - (volume & 15)));
+}
+
+__noinline void init_psg(void)
+{
+	init_flat_mem();
+	far_poke(CODEC, 0x1f);          // hear every sound source; init_mp3 does the same
+	far_poke(CODEC + 1, 0x2a);
+	far_poke(CODEC + 2, 1);
+	for (char i = 0; i < 255 && (far_peek(CODEC + 2) & 1); i++)
+		;
+	for (char i = 0; i < 4; i++)
+	{
+		psg_notes[i] = nullptr;
+		psg_tone(i, 0, 0);
+	}
+}
+
+static void psg_note(char voice)
+{
+	const K2Note	*	n = psg_notes[voice];
+	if (n->frames)
+	{
+		psg_tone(voice, n->hz, n->volume);
+		psg_left[voice] = n->frames;
+	}
+	else
+	{
+		psg_tone(voice, 0, 0);
+		psg_notes[voice] = nullptr;
+	}
+}
+
+__noinline void psg_play(char voice, const K2Note * notes)
+{
+	voice &= 3;
+	psg_notes[voice] = notes;
+	psg_note(voice);
+}
+
+__noinline void psg_update(void)
+{
+	for (char i = 0; i < 4; i++)
+		if (psg_notes[i] && !--psg_left[i])
+		{
+			psg_notes[i]++;
+			psg_note(i);
+		}
 }
 
 __noinline bool load_picture(const char * name)

@@ -63,6 +63,16 @@ tiles() {
     return $r
 }
 
+# A song and a game at once: the music must stay exact and on time.
+game() {
+    build tests/psgtest.c && build examples/game/game.c || return 1
+    emu psgtest --frames 700 --expect 'PSGTEST DONE' \
+        --psg 440@30,660@30,880@30,1760@30,988@4,1319@6,1319@6,1319@6,1319@6,988@4
+    emu game --steps 25001 --frames 500 --sd build/card/plain/card.img \
+        --sound build/card/plain/K2TEST.MP3 --expect 'TIME UP' --expect 'MUSIC: YES' --expect 'WORST: 1'
+    return $r
+}
+
 # The test song is 4 s long, so play 1 s at a time here.
 mp3stop() {
     mkdir -p "$K2_OUT"
@@ -109,7 +119,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file mp3 mp3stop input gfx sprites tiles'
+groups='base file mp3 mp3stop input gfx sprites tiles game'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

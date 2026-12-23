@@ -192,6 +192,19 @@ unsigned tilemap_get(char map, int x, int y);   // 0 outside the map
 // The map pixel for the top left of the screen: 0 to 8 * w - 320, 8 * h - 240.
 void tilemap_scroll(char map, int x, int y);
 
+// PSG sound: voices 0 to 2 are tones, voice 3 is noise. Works alongside MP3.
+struct K2Note
+{
+	unsigned	hz;                 // 110 and up; for noise 0-7, 4 to 6 are hiss
+	char		volume;             // 0 silent to 15
+	char		frames;             // 0 ends the list
+};
+
+void init_psg(void);                // all voices silent
+void psg_tone(char voice, unsigned hz, char volume);    // until changed
+void psg_play(char voice, const K2Note * notes);        // the list must stay in memory
+void psg_update(void);              // once per frame, plays the lists
+
 // Restart the K2, for leaving a program. Does not return.
 void k2_reset(void);
 

@@ -12,8 +12,8 @@ the program, does what C cannot: native mode, 24-bit memory, interrupts, text.
 sound was confirmed on the K2 by ear and microphone. `examples/input` passed on
 the K2 for every key on the built-in and a PS/2 keyboard, and both joystick ports
 (PS/2 Shift and number pad characters: emulation only).
-`tests/gfxtest.c`, `tests/spritetest.c`, `tests/tiletest.c`,
-`examples/sprites`, `examples/tiles`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
+`tests/gfxtest.c`, `tests/spritetest.c`, `tests/tiletest.c`, `tests/psgtest.c`,
+`examples/sprites`, `examples/tiles`, `examples/game`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
 `hello.pgz` also starts from the SD card. WAV playback is untested.
 
 ## Build and run
@@ -150,6 +150,27 @@ the bitmap, and all four share its coordinates and colours. A map does not wrap:
 for an endless one, repeat its first 40 columns at the end, as `examples/tiles`
 does. The two bytes before a map are its hidden first column, so leave them free.
 The K2's tile map registers cannot be read back.
+
+## PSG sound effects
+
+```c
+static const K2Note coin[] = {          // Hz, volume 0-15, frames
+    {988, 12, 4}, {1319, 12, 6}, {1319, 6, 6}, {0, 0, 0}
+};
+init_psg();
+psg_play(0, coin);                      // voices 0-2: tones, 3: noise
+psg_update();                           // once per frame
+```
+
+`psg_tone` holds one note until told otherwise. All of it mixes with MP3 music.
+
+## Everything together
+
+`examples/game` flies over a scrolling landscape collecting coins, with an MP3
+from the card and PSG effects. On a K2 a whole 60-second round ran with no late
+frame. It counts them, which is a good habit: at 60 frames a second there is time
+for about 25,000 instructions, and the music takes roughly a quarter of that.
+Drawing on the bitmap is what costs most, so redraw only what has changed.
 
 `k2_reset()` leaves a program by restarting the K2, which brings back BASIC.
 

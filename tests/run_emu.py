@@ -95,6 +95,7 @@ class Bus:
         self.io[0x16A7] = 0x11
         self.pc = 0
         self.sound = []
+        self.psg = []                   # (frame, byte)
         self.ps2 = deque([0x1C, 0x1C])  # left over from before the program ran
         self.keys, self.matrix = deque(), bytearray(row << 4 if not n else 0
                                                     for row in range(8) for n in range(2))
@@ -182,6 +183,8 @@ class Bus:
             self.ps2.clear()
         if m is self.io and i == 0x1707:
             self.sound.append((self.frame, v))
+        if m is self.io and i == 0x1608:
+            self.psg.append((self.frame, v))
         m[i] = v
         if m is self.io and i == 0x1F00 and v & 0x80:
             self.dma(v)
@@ -277,6 +280,7 @@ def main():
     ap.add_argument('--sound', help='the VS1053b must be sent exactly this file')
     ap.add_argument('--rate', type=int, default=16000, help='its bytes per second')
     ap.add_argument('--input', default='', help='FRAME:key|joy|ps2:N:0|1, comma separated')
+    ap.add_argument('--psg', help='HZ@FRAMES,... voice 0 must play these notes')
     ap.add_argument('--picture', help='must end showing exactly this .k2p file')
     ap.add_argument('--save', help='write the bitmap and its colours to this .k2p file')
     ap.add_argument('--png', help='draw the bitmap and sprites as an image (needs Pillow)')
@@ -334,6 +338,26 @@ def main():
         if t in screen:
             ok = False
             print('unwanted:', t)
+    if o.psg:
+        notes, low4, tone = [], 0, 0
+        for at, v in bus.psg + [(frame, 0x9F)]:
+            if v & 0xF0 == 0x80:
+                low4 = v & 15
+            elif not v & 0x80:          # the only two-byte command on voice 0..2
+                if voice == 0:
+                    tone = round(111861 / (v << 4 | low4))
+            elif v & 0xF0 == 0x90:
+                if notes and notes[-1][2] is None:
+                    notes[-1][2] = at
+                if v & 15 != 15:
+                    notes.append([tone, at, None])
+            if v & 0x80:
+                voice = v >> 5 & 3
+        for want, (hz, a, b) in zip(o.psg.split(','), notes + [(0, 0, 0)] * 99):
+            f, n = map(int, want.split('@'))
+            if abs(hz - f) > f / 50 or abs(b - a - n) > 1:
+                ok = False
+                print(f'PSG: expected {want}, got {hz}@{b - a}')
     if o.sound:
         want = open(o.sound, 'rb').read()
         if bytes(v for _, v in bus.sound) != want:
