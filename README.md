@@ -13,7 +13,8 @@ sound was confirmed on the K2 by ear and microphone. `examples/input` passed on
 the K2 for every key on the built-in and a PS/2 keyboard, and both joystick ports
 (PS/2 Shift and number pad characters: emulation only).
 `tests/gfxtest.c`, `tests/spritetest.c`, `tests/tiletest.c`, `tests/psgtest.c`,
-`examples/sprites`, `examples/tiles`, `examples/game`, `examples/midi`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
+`examples/sprites`, `examples/tiles`, `examples/game`, `examples/midi`,
+`examples/sid`, `load_picture` and `k2_reset` passed on the K2 too, at `-O2`.
 `hello.pgz` also starts from the SD card. WAV playback is untested.
 
 ## Build and run
@@ -163,6 +164,19 @@ psg_update();                           // once per frame
 ```
 
 `psg_tone` holds one note until told otherwise. All of it mixes with MP3 music.
+
+## SID
+
+```c
+init_sid();
+sid_voice(0, K2_SAW, 0, 8, 10, 6);      // wave, attack, decay, sustain, release
+sid_note(0, 440);
+sid_release(0);                         // later: let it fade
+```
+
+Voices 0-2 are the left SID, 3-5 the right one. `sid_write` reaches the filter and
+everything else. The K2's SIDs run at 954,545 Hz, slower than a C64's: a C64 note
+table sounds about a semitone flat, `sid_note` does not. See `examples/sid`.
 
 ## SAM2695 synth
 

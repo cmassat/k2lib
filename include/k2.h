@@ -220,6 +220,22 @@ bool midi_play(far_t song, unsigned long size);     // false if it is not a song
 bool midi_update(void);             // once per frame; false when the song has ended
 void midi_stop(void);
 
+// Two SIDs: voices 0 to 2 are the left one, 3 to 5 the right one. Works alongside
+// MP3, PSG and MIDI.
+enum K2Wave
+{
+	K2_TRIANGLE = 0x10, K2_SAW = 0x20, K2_PULSE = 0x40, K2_NOISE = 0x80
+};
+
+void init_sid(void);                // silent, full volume, no filter
+// Attack, decay and release are speeds, sustain is a level; all 0 to 15.
+void sid_voice(char voice, K2Wave wave, char attack, char decay, char sustain, char release);
+void sid_pulse(char voice, unsigned width);     // 0 to 4095; init_sid sets 2048, square
+void sid_note(char voice, unsigned hz);         // start, up to 3700 Hz
+void sid_pitch(char voice, unsigned hz);        // change it without starting again
+void sid_release(char voice);                   // let it fade
+void sid_write(char chip, char reg, char value);    // any register, chip 0 or 1
+
 // Restart the K2, for leaving a program. Does not return.
 void k2_reset(void);
 

@@ -82,6 +82,14 @@ midi() {
     return $r
 }
 
+# What is left in the registers after the last chord: 659 Hz, released.
+sid() {
+    build examples/sid/sid.c || return 1
+    emu sid --frames 900 --expect 'SID DONE' --io 140e=3f --io 140f=2d --io 1412=40 \
+        --io 1504=20 --io 1418=0f --io 1518=0f
+    return $r
+}
+
 # The test song is 4 s long, so play 1 s at a time here.
 mp3stop() {
     mkdir -p "$K2_OUT"
@@ -128,7 +136,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file mp3 mp3stop input gfx sprites tiles game midi'
+groups='base file mp3 mp3stop input gfx sprites tiles game midi sid'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

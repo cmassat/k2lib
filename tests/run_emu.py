@@ -285,6 +285,7 @@ def main():
     ap.add_argument('--input', default='', help='FRAME:key|joy|ps2:N:0|1, comma separated')
     ap.add_argument('--psg', help='HZ@FRAMES,... voice 0 must play these notes')
     ap.add_argument('--midi', help='this song must be sent to the synth, on time')
+    ap.add_argument('--io', action='append', default=[], help='ADDR=VALUE in hex: an I/O byte at the end')
     ap.add_argument('--picture', help='must end showing exactly this .k2p file')
     ap.add_argument('--save', help='write the bitmap and its colours to this .k2p file')
     ap.add_argument('--png', help='draw the bitmap and sprites as an image (needs Pillow)')
@@ -342,6 +343,11 @@ def main():
         if t in screen:
             ok = False
             print('unwanted:', t)
+    for e in o.io:
+        a, v = (int(t, 16) for t in e.split('='))
+        if bus.io[a & 0xFFFF] != v:
+            ok = False
+            print(f'I/O ${a:04X} is ${bus.io[a & 0xFFFF]:02X}, not ${v:02X}')
     if o.midi:
         d, p, at, want = open(o.midi, 'rb').read(), 7, 0, []
         while p < len(d):
