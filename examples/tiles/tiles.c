@@ -7,6 +7,9 @@
 
 int main(void)
 {
+	far_t ship_pixels = gfx_alloc(256);
+	if (!ship_pixels || !alloc_land())
+		return 1;
 	int			x = 60, y = 60, hits = 0;
 	unsigned	scroll = 0, frames = 0;
 
@@ -16,8 +19,8 @@ int main(void)
 	make_tiles();
 	make_maps();
 
-	make_sprite(K2_SPRITES, ship_art);
-	sprite_image(0, K2_SPRITES, 16);
+	make_sprite(ship_pixels, ship_art);
+	sprite_image(0, ship_pixels, 16);
 	sprite_move(0, x, y);
 	sprite_show(0);
 

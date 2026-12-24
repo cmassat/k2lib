@@ -32,9 +32,10 @@ the compiler. What it gets is access to the whole machine.
 | --- | --- |
 | `include/k2.h` | every call, for your programs |
 | `src/k2.c` | the core: memory, I/O, text, time |
+| `src/k2_sram.c` | SRAM allocation and bitmap snapshots |
 | `src/k2drv.asm` | 65816: startup, native mode, flat memory, interrupts, text |
 | `src/audio/` | `k2_psg.c`, `k2_sid.c`, `k2_midi.c` (SAM2695), `k2_opl.c` (OPL3), `k2_mp3.c` and its 65816 driver |
-| `src/gfx/` | `k2_gfx.c` (bitmap), `k2_sprite.c`, `k2_crowd.c` (multiplexer), `k2_line.c` (line interrupt), `k2_tile.c` |
+| `src/gfx/` | `k2_gfx.c` (bitmap), `k2_image.c` (image loader), `k2_sprite.c`, `k2_crowd.c` (multiplexer), `k2_line.c` (line interrupt), `k2_tile.c` |
 | `src/input/` | `k2_input.c`: keyboards, mouse and joysticks; `k2_mouse.c`: the mouse calls |
 | `src/fat/` | `k2_file.c` (reading), `k2_write.c` (folders, writing) and the 65816 SD card and FAT32 drivers |
 | `src/k2file.asm` | 65816: joins the SD card and MP3 drivers to the C code |
@@ -121,8 +122,10 @@ Then add what the program needs:
 char buf[256];
 if (!init_sd())
     printf("card error %02x\n", file_error());
-if (load_file("picture.bin", 0x080000, 0x40000))   // whole file to flat RAM
+far_t picture = sram_alloc(0x40000ul);
+if (picture && load_file("picture.bin", picture, 0x40000ul))   // whole file to flat RAM
     printf("%lu bytes\n", file_size());
+sram_free(picture);
 if (open_file("notes.txt")) {                      // or piece by piece
     unsigned n;
     while ((n = read_file(buf, sizeof(buf))) > 0)
@@ -141,13 +144,15 @@ default is for the unreleased 25 MHz core and fails here with error `19`.
 
 ```c
 struct K2DirEntry e;
-if (change_dir("MUSIC")) {                         // also "..", "/" and "/MUSIC/LOUD"
-    unsigned n = load_dir(0x060000, 0x10000);      // 64 bytes for each entry
+far_t entries = sram_alloc(65536ul);
+if (entries && change_dir("MUSIC")) {                         // also "..", "/" and "/MUSIC/LOUD"
+    unsigned n = load_dir(entries, 65536ul);      // 64 bytes for each entry
     for (unsigned i = 0; i < n; i++) {
-        far_read(&e, 0x060000 + i * 64ul, 64);
+        far_read(&e, entries + i * 64ul, 64);
         printf("%s %lu\n", e.name, e.size);        // e.attr & K2_DIR_FOLDER: a folder
     }
 }
+sram_free(entries);
 ```
 
 Every other call uses the current folder, and takes a plain name without a path.
@@ -155,7 +160,12 @@ Every other call uses the current folder, and takes a plain name without a path.
 ### Writing
 
 ```c
-save_file("SCORES.DAT", 0x060000, 512);            // from flat RAM, in one call
+far_t data = sram_alloc(sizeof(scores));
+if (data) {
+    far_write(data, scores, sizeof(scores));
+    save_file("SCORES.DAT", data, sizeof(scores));
+    sram_free(data);
+}
 
 if (create_file("log.txt")) {                      // or piece by piece
     write_file("hello\n", 6);
@@ -254,7 +264,7 @@ init_bitmap();                                  // 320 x 240, 256 colours
 bitmap_box(40, 40, 100, 60, K2_RED);
 bitmap_line(0, 0, 319, 239, K2_RGB(5, 3, 0));   // each part 0-5
 if (init_sd() && load_picture("PHOTO.K2P"))     // replaces the colours too
-    wait_for_key();
+    for (int i = 0; i < 120; i++) wait_frame();
 show_text();                                    // the text is still there
 ```
 
@@ -266,11 +276,106 @@ Only fills use it, because Core2Test's `dma_probe` found that long copies go
 wrong. Colour 0 is transparent in hardware, so `set_palette(0, ...)` also sets
 the background. See `examples/picture`.
 
+### Load images into SRAM
+
+Call `init_sd()` once. Each successful `bitmap_load()` returns `true` and
+stores a handle to a separate bitmap in SRAM until you call `bitmap_free()`.
+See [the two-image example](examples/beach/beach.c).
+
+```c
+if (!init_sd()) return 1;
+Bitmap beach = 0, forest = 0;
+if (bitmap_load(&beach, "beach.raw") && bitmap_load(&forest, "forest"))
+{
+    char color = bitmap_get_pixel(beach, 100, 50);
+    bitmap_set_pixel(forest, 10, 20, color);
+    init_bitmap();
+    bitmap_display(beach);
+    for (int i = 0; i < 120; i++) wait_frame();
+    bitmap_display(forest);
+}
+bitmap_free(beach);
+bitmap_free(forest);
+```
+
+On failure, `bitmap_load()` returns `false` and sets the handle to zero.
+Free a previous image before reusing a variable.
+
+`bitmap_load()` ignores the extension and copies every byte directly into SRAM.
+Use headerless, row-major pixel data, one palette index per byte, starting
+at the top left. The loader accepts 64,000 bytes (320 × 200) or 76,800 bytes
+(320 × 240). Check `file_error()` immediately on failure for the reason. A load
+closes any previous open file.
+
+Coordinates start at (0, 0) in each image. An out-of-range read returns zero
+and an out-of-range write returns false. `bitmap_display()` copies the image
+to the active bitmap, using the current palette. Short images get 20 rows of
+color zero above and below. Freeing the source leaves the displayed copy intact.
+For a .K2P file with an embedded palette, use `load_picture()` instead.
+
+### Save and restore a background
+
+Build the checkerboard demo with `./build.sh examples/snapshot/snapshot.c`.
+Press STOP after the red box disappears.
+
+Use `bitmap_alloc()` for a full screen without choosing an address or calculating
+its size. This example shows a red box for two seconds.
+
+```c
+init_bitmap();
+bitmap_clear(K2_NAVY);
+far_t background = bitmap_alloc();
+if (background)
+{
+    bitmap_save(background);
+    bitmap_box(40, 40, 100, 60, K2_RED);
+    for (int i = 0; i < 120; i++) wait_frame();
+    bitmap_restore(background);
+    bitmap_free(background);
+}
+```
+
+Each buffer holds 76,800 pixel indices. Save before restoring. The palette,
+sprites and tile maps stay as they are. Both copy calls return `false` without
+copying if the address does not start a live allocation of at least
+`K2_BITMAP_BYTES` bytes. Freeing a buffer makes its address available for reuse.
+Discard your copy of the address when you free it.
+
+### Allocate other SRAM buffers
+
+```c
+far_t data = sram_alloc(90000ul);
+if (data)
+{
+    far_poke(data + 89999ul, 42);
+    sram_free(data);
+}
+```
+
+`sram_alloc` enables flat memory and returns a `far_t` for use with the
+`far_*` and file calls. The bytes are uninitialized. Both allocators share
+992 KiB above the text planes, enough for 13 screen buffers. They return zero
+for a zero size, insufficient contiguous space, or 32 live allocations.
+Use `ul` on large sizes because Oscar64 has 16-bit integers.
+
+Use `gfx_alloc(bytes)` for sprites, tile sets and maps. It uses a separate
+693 KiB of video-accessible SRAM, rounding each allocation up to 64 bytes.
+All three allocators share the 32-block limit. Release graphics blocks with
+`sram_free` after the hardware has stopped using them. Allocate once when
+setting up a scene and reuse those buffers across frames.
+
+The alpha API replaces `K2_SPRITES`, `K2_TILES` and `K2_MAPS` with
+`gfx_alloc`, and `K2_MUSIC` with `sram_alloc`. The display buffer remains
+at `K2_BITMAP`. Avoid manual writes into either pool outside your own blocks.
+
+
 ## Sprites
 
 ```c
-far_write(K2_SPRITES, art, 256);        // 16 x 16 pixels, colour 0 see-through
-sprite_image(0, K2_SPRITES, 16);        // sprite 0 uses it
+far_t pixels = gfx_alloc(16 * 16);
+if (!pixels) return 1;
+far_write(pixels, art, 256);        // 16 x 16 pixels, colour 0 see-through
+sprite_image(0, pixels, 16);        // sprite 0 uses it
 sprite_move(0, 100, 60);
 sprite_show(0);
 if (sprites_touch(0, 1))
@@ -321,9 +426,11 @@ static const char fish[] =
 int main(void)
 {
     init_bitmap();
+    far_t pixels = gfx_alloc(16 * 16);
+    if (!pixels) return 1;
     for (int i = 0; i < 256; i++)
-        far_poke(K2_SPRITES + i, fish[i] == '#' ? K2_ORANGE : fish[i] == 'o' ? K2_BLUE : 0);
-    sprite_image(0, K2_SPRITES, 16);
+        far_poke(pixels + i, fish[i] == '#' ? K2_ORANGE : fish[i] == 'o' ? K2_BLUE : 0);
+    sprite_image(0, pixels, 16);
     sprite_show(0);
 
     int x = 0, step = 1;
@@ -355,16 +462,18 @@ static int x[128], y[128];
 int main(void)
 {
     init_bitmap();
-    far_fill(K2_SPRITES, 0, 64);                // an 8 x 8 image, see-through,
+    far_t pixels = gfx_alloc(8 * 8);
+    if (!pixels) return 1;
+    far_fill(pixels, 0, 64);                // an 8 x 8 image, see-through,
     for (char i = 2; i < 5; i++)
-        far_fill(K2_SPRITES + 8 * i + 2, K2_WHITE, 3);      // with a 3 x 3 flake
+        far_fill(pixels + 8 * i + 2, K2_WHITE, 3);      // with a 3 x 3 flake
 
     sprites_batch(true);                        // once
     for (char i = 0; i < 128; i++)
     {
         x[i] = rand() % 320;
         y[i] = rand() % 240;
-        sprite_image(i, K2_SPRITES, 8);         // all share the image
+        sprite_image(i, pixels, 8);         // all share the image
         sprite_show(i);
     }
     for (;;)
@@ -400,8 +509,10 @@ int main(void)
 {
     init_input();
     init_bitmap();
-    far_fill(K2_SPRITES, K2_CYAN, 64);          // 8 x 8, for the crowd
-    far_fill(K2_SPRITES + 256, K2_YELLOW, 256); // 16 x 16, for the player
+    far_t pixels = gfx_alloc(512);
+    if (!pixels) return 1;
+    far_fill(pixels, K2_CYAN, 64);          // 8 x 8, for the crowd
+    far_fill(pixels + 256, K2_YELLOW, 256); // 16 x 16, for the player
     for (char i = 0; i < MANY; i++)
     {
         x[i] = rand() % 312;
@@ -409,7 +520,7 @@ int main(void)
     }
 
     int px = 152, py = 112;
-    sprite_image(0, K2_SPRITES + 256, 16);      // the player: not in the crowd,
+    sprite_image(0, pixels + 256, 16);      // the player: not in the crowd,
     sprite_show(0);                             // so always in front of it
     crowd_use(1, 63);                           // the crowd gets sprites 1 to 63
 
@@ -419,7 +530,7 @@ int main(void)
         {
             if (++x[i] == 320)
                 x[i] = -8;
-            crowd_add(x[i], y[i], K2_SPRITES, 8, 0);
+            crowd_add(x[i], y[i], pixels, 8, 0);
         }
         crowd_show(0);                          // from the next frame on
         wait_frame();
@@ -471,10 +582,16 @@ map positions cannot change this way, because VICKY reads them once per frame.
 ## Tile maps
 
 ```c
-tile_set(0, K2_TILES);                  // 8 x 8 tiles, 64 bytes each
-tilemap_show(0, K2_MAPS + 2, 104, 30);  // map 0 is in front of map 1
+far_t tiles = gfx_alloc(256 * 64);
+far_t cells = gfx_alloc(2ul * 104 * 30 + 2);
+if (!tiles || !cells) return 1;
+// Fill tiles with your artwork before displaying the map.
+tile_set(0, tiles);                  // 8 x 8 tiles, 64 bytes each
+far_fill(cells, 0, 2);               // 2-byte lead read by hardware
+tilemap_show(0, cells + 2, 104, 30); // map 0 is in front of map 1
+tilemap_fill(0, 0);
 tilemap_put(0, 5, 20, 1);               // tile 1 of set 0
-tilemap_put(0, 6, 20, 0x103);           // tile 3 of set 1
+tilemap_put(0, 6, 20, 3);               // tile 3 of set 0
 tilemap_scroll(0, x, y);                // in pixels, after wait_frame()
 ```
 
@@ -518,9 +635,11 @@ midi_instrument(0, 40);                 // channel 0 is a violin
 midi_note(0, 60, 100);                  // middle C on, midi_note(0, 60, 0) is off
 midi_note(9, 38, 100);                  // channel 9 is always drums
 
-if (load_file("TUNE.BLOB", K2_MUSIC, 0x20000) && midi_play(K2_MUSIC, file_size()))
+far_t song = sram_alloc(0x20000ul);
+if (song && load_file("TUNE.BLOB", song, 0x20000ul) && midi_play(song, file_size()))
     while (midi_update())               // once per frame
         wait_frame();
+sram_free(song);
 ```
 
 Make songs with `python3 tools/smf2blob.py tune.mid -o TUNE.BLOB` (an unmodified
@@ -534,9 +653,11 @@ init_opl();
 opl_note(0, 440);                       // 18 voices, a simple piano at first
 opl_release(0);                         // later: let it fade
 
-if (load_file("SONG.VGM", K2_MUSIC, 0x40000) && vgm_play(K2_MUSIC, file_size(), true))
+far_t song = sram_alloc(0x40000ul);
+if (song && load_file("SONG.VGM", song, 0x40000ul) && vgm_play(song, file_size(), true))
     while (vgm_update())                // once per frame; true: loop for ever
         wait_frame();
+sram_free(song);
 ```
 
 `opl_voice` takes the register values of an AdLib instrument, and `opl_write`
@@ -584,8 +705,9 @@ Drawing on the bitmap is what costs most, so redraw only what has changed.
 | `$E000-$FFFF` | RAM copy of flash, with the native vectors |
 | `$010000-$011FFF` | scratch during `init_flat_mem` only |
 | `$040000-$052BFF` | bitmap, once `init_bitmap` or `show_bitmap` is called |
-| `$060000-$0FFFFF` | free; suggested: `K2_SPRITES` `$060000`, `K2_TILES` `$080000`, `K2_MAPS` `$0A0000`, `K2_MUSIC` `$0C0000` |
+| `$052C00-$0FFFFF` | `gfx_alloc` for sprites, tiles and maps |
 | `$100000-$107580` | text and colour planes |
+| `$108000-$1FFFFF` | shared pool for `sram_alloc` and `bitmap_alloc` |
 
 ## Rules
 

@@ -2,6 +2,9 @@
 // ahead, STOP (Esc) leaves. Make songs with: tools/smf2blob.py tune.mid -o TUNE.BLOB
 #include <k2.h>
 
+#define ROOM 0x20000ul
+static far_t song_data;
+
 #ifndef SONG
 #define SONG	"RUDOLPH.BLOB"
 #endif
@@ -58,6 +61,9 @@ static void play_sounds(void)
 
 int main(void)
 {
+	song_data = sram_alloc(ROOM);
+	if (!song_data)
+		return 1;
 	init_text();
 	init_input();
 	init_midi();
@@ -65,9 +71,9 @@ int main(void)
 	puts("   SAM2695 SYNTH\n");
 	play_sounds();
 
-	if (!init_sd() || !load_file(SONG, K2_MUSIC, 0x20000))
+	if (!init_sd() || !load_file(SONG, song_data, ROOM))
 		printf("\n   NO SONG: ERROR %02x\n", file_error());
-	else if (!midi_play(K2_MUSIC, file_size()))
+	else if (!midi_play(song_data, file_size()))
 		puts("\n   NOT A SONG FILE");
 	else
 	{

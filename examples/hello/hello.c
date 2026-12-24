@@ -14,11 +14,15 @@ int main(void)
 	printf("Machine ID register $D6A7: $%02x\n", io_read(0, 0xd6a7));
 
 	// Write past the 64 KB that ordinary C pointers can reach, read it back.
-	static const char message[] = "This text went through flat RAM at $050000.";
+	static const char message[] = "This text went through allocated SRAM.";
 	char copy[sizeof(message)];
 
-	far_write(0x050000ul, message, sizeof(message));
-	far_read(copy, 0x050000ul, sizeof(message));
+	far_t buffer = sram_alloc(sizeof(message));
+	if (!buffer)
+		return 1;
+	far_write(buffer, message, sizeof(message));
+	far_read(copy, buffer, sizeof(message));
+	sram_free(buffer);
 	puts(copy);
 
 	text_color(K2_GREEN, K2_NAVY);

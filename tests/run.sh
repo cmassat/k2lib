@@ -22,7 +22,7 @@ base() {
     emu selftest --frames 4000 --expect 'SELFTEST PASSED' --reject 'BAD '
     for entry in '' --native-entry; do
         emu hello --frames 330 $entry --expect 'HELLO, WILDBITS K2!' --expect '$D6A7: $11' \
-            --expect 'This text went through flat RAM at $050000.' --expect '4 seconds'
+            --expect 'This text went through allocated SRAM.' --expect '4 seconds'
     done
     return $r
 }
@@ -101,6 +101,7 @@ line() {
 # Three still pictures, checked line by line, and one that must fail.
 crowd() {
     mkdir -p "$K2_OUT"
+    cp tests/addresses.h "$K2_OUT/"
     for p in 0 1 2 3; do
         places=8 pic=$p
         [ $p -lt 3 ] || { places=3 pic=2; }
@@ -238,6 +239,15 @@ mouse() {
 }
 
 gfx() {
+    build tests/loadtest.c && build examples/beach/beach.c || return 1
+    images=build/card/plain/images.img
+    emu loadtest --sd "$images" --frames 7000 --expect "LOADTEST PASSED" --reject BAD
+    emu loadtest --sd "$images" --frames 1000 --bad-sector "$(cat build/card/plain/image-sector.txt)" --expect "Read error handled" --reject BAD
+    emu beach --sd "$images" --frames 3000 --expect "Both pictures displayed"
+    build examples/snapshot/snapshot.c || return 1
+    emu snapshot --steps 25001 --frames 400 --input 300:key:63:1 --expect "Background restored"
+    build tests/sramtest.c || return 1
+    emu sramtest --steps 25001 --frames 400 --expect "SRAMTEST PASSED" --reject BAD
     build tests/gfxtest.c && build examples/picture/picture.c || return 1
     emu gfxtest --steps 25001 --frames 4000 --expect 'GFXTEST PASSED' --reject BAD
     emu picture --steps 25001 --frames 240 --sd build/card/plain/card.img \

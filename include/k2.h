@@ -40,6 +40,13 @@ void far_copy(far_t dst, far_t src, unsigned long len);
 char far_peek(far_t addr);
 void far_poke(far_t addr, char value);
 
+// CPU storage above the text planes. Up to 32 live blocks, uninitialized.
+// Returns 0 on failure. Use far_* to access the bytes, not a C pointer.
+far_t sram_alloc(unsigned long bytes);
+// Sprite, tile and map storage. Rounded up to 64 bytes. Same 32-block limit.
+far_t gfx_alloc(unsigned long bytes);
+void sram_free(far_t block);         // ignores 0 and unknown addresses
+
 // I/O registers by their documented $C000-$DFFF address and I/O page (0-7).
 // Never use a C pointer for these: in flat mode $C000-$DFFF is RAM.
 char io_read(char page, unsigned addr);
@@ -68,12 +75,13 @@ enum K2FileError
 	K2_FILE_READ_ERROR,
 	K2_FILE_TOO_BIG,
 	K2_FILE_NOT_OPEN,
-	K2_FILE_NOT_PICTURE,        // load_picture: wrong size
+	K2_FILE_NOT_PICTURE,        // unsupported picture format or size
 	K2_FILE_WRITE_ERROR,
 	K2_FILE_CARD_FULL,
 	K2_FILE_BAD_NAME,           // not a name that a file can have
 	K2_FILE_LOCKED,             // read-only, or a folder
 	K2_FILE_BUSY,               // finish_file() must come first
+	K2_FILE_NO_MEMORY,          // no SRAM block for the image
 	K2_FILE_CARD = 0x10         // plus the step (1-9) the card stopped at
 };
 
@@ -206,6 +214,24 @@ enum K2Mouse
 #define K2_RGB(r, g, b)	((char)(16 + 36 * (r) + 6 * (g) + (b)))    // each 0-5
 #define K2_GRAY(n)		((char)(232 + (n)))                     // 0-23
 
+#define K2_BITMAP_BYTES 76800ul
+// After init_sd(), load a 320 x 200 or 320 x 240 indexed image.
+// Raw pixels only, no header or palette. The filename extension is ignored.
+// Output only: free an existing image before reusing the variable.
+// Failure gives a zero handle and sets file_error().
+typedef far_t Bitmap;
+bool bitmap_load(Bitmap * out, const char * name);
+char bitmap_get_pixel(Bitmap image, int x, int y);  // 0 outside the image
+bool bitmap_set_pixel(Bitmap image, int x, int y, char color);
+bool bitmap_display(Bitmap image);  // after init_bitmap(), centered vertically
+
+// Off-screen storage for pixels only. Save before restoring. The copy calls
+// return false for an invalid or undersized block. Use after init_bitmap().
+far_t bitmap_alloc(void);           // 0 on failure
+bool bitmap_save(far_t block);
+bool bitmap_restore(far_t block);
+void bitmap_free(far_t block);
+
 void init_bitmap(void);             // standard colours, black screen
 void show_bitmap(void);             // switch to the bitmap, contents kept
 void show_text(void);               // back to text, contents kept
@@ -223,8 +249,7 @@ bool load_picture(const char * name);
 
 // Sprites: 0 to 127, square, 8, 16, 24 or 32 pixels wide, over the bitmap and in
 // the same coordinates. Pixels are one byte each, row by row, in the bitmap's
-// colours; 0 is see-through. They must be in flat RAM, $040000 to $0FFFFF.
-#define K2_SPRITES	0x060000ul      // a good place for them, up to $0FFFFF
+// colours; 0 is see-through. Allocate pixels with gfx_alloc(size * size).
 
 void sprite_image(char n, far_t pixels, char size);
 void sprite_move(char n, int x, int y);     // top left; may be off the screen
@@ -271,9 +296,8 @@ char crowd_show(const K2Line * lines);
 // Tile maps: 0 is in front of 1, both are in front of the bitmap and behind the
 // sprites. Tiles are 8 x 8 pixels, 64 bytes each, colour 0 see-through, 256 to a
 // set. A map is w x h cells (at least 40 x 30, at most 255 each way) of two
-// bytes: tile + 256 * set. Tiles and maps are in flat RAM.
-#define K2_TILES	0x080000ul      // a good place for sets, $4000 bytes each
-#define K2_MAPS		0x0a0000ul      // and for maps, 2 * w * h bytes each
+// bytes: tile + 256 * set. Use gfx_alloc for tiles and maps. Hardware reads
+// two bytes before cells, so allocate 2ul * w * h + 2 and pass cells + 2.
 
 void tile_set(char set, far_t pixels);      // set 0-7
 void tilemap_show(char map, far_t cells, int w, int h);     // map 0 or 1
@@ -299,7 +323,6 @@ void psg_update(void);              // once per frame, plays the lists
 
 // SAM2695 General MIDI synth. Channels are 0 to 15; 9 is always drums. Notes and
 // velocities are 0 to 127, middle C is 60. Works alongside MP3 and PSG.
-#define K2_MUSIC	0x0c0000ul      // a good place for songs
 
 void init_midi(void);               // all quiet, every channel a piano
 void midi_instrument(char channel, char program);   // 0 piano, 40 violin, 56 trumpet...

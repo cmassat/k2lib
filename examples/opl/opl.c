@@ -2,6 +2,9 @@
 // until it ends or STOP is pressed. Any OPL2 or OPL3 .vgm file under 256 KB will do.
 #include <k2.h>
 
+#define ROOM 0x40000ul
+static far_t song_data;
+
 static void rest(char frames)
 {
 	while (frames--)
@@ -10,6 +13,9 @@ static void rest(char frames)
 
 int main(void)
 {
+	song_data = sram_alloc(ROOM);
+	if (!song_data)
+		return 1;
 	static const K2OplVoice		sounds[4] = {
 		{{0x01, 0x1a, 0xf2, 0x54, 0}, {0x01, 0x04, 0xf2, 0x75, 0}, 6},
 		{{0x22, 0x18, 0xf0, 0x06, 0}, {0x21, 0x08, 0xf0, 0x07, 0}, 1},
@@ -51,9 +57,9 @@ int main(void)
 		opl_release(i);
 	rest(30);
 
-	if (!init_sd() || !load_file("SONG.VGM", K2_MUSIC, 0x40000))
+	if (!init_sd() || !load_file("SONG.VGM", song_data, ROOM))
 		printf("   CANNOT LOAD SONG.VGM: ERROR %02x\n", file_error());
-	else if (!vgm_play(K2_MUSIC, file_size(), false))
+	else if (!vgm_play(song_data, file_size(), false))
 		puts("   SONG.VGM IS NOT FOR THE OPL2 OR OPL3");
 	else
 	{

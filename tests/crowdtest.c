@@ -3,6 +3,7 @@
 // a line. 1: 100 of all four sizes, scattered. 2: 40 in an uneven crowd and 8
 // hardware sprites; with PLACES 3 that cannot work, and must show red. A sky gradient is merged in.
 #include <k2.h>
+#include "addresses.h"
 
 #ifndef PICTURE
 #define PICTURE		0

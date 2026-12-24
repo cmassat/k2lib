@@ -142,3 +142,14 @@ if not mbr:
         n += 1
         left -= not any(table[n * 4:n * 4 + 4])
     open(os.path.join(d, 'free.txt'), 'w').write(str(fat + boot[16] * length + (n - 2) * per))
+
+    # Separate image so the graphics fixtures don't change directory tests.
+    vol = os.path.join(d, 'images.img')
+    subprocess.run(['cp', '--sparse=always', img, vol], check=True)
+    beach = bytes([4]) * 64000
+    put('BEACH.RAW', beach)
+    put('FOREST', bytes([5]) * 64000)
+    put('PIXELS.BMP', b'BM' + bytes(63998))
+    put('TALL.DAT', bytes([7]) * 76800)
+    sector = open(vol, 'rb').read().index(beach[:512]) // 512
+    open(os.path.join(d, 'image-sector.txt'), 'w').write(str(sector))

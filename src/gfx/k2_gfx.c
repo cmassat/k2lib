@@ -5,7 +5,7 @@
 
 #define DMA_REG		0xf01f00ul
 
-#define PICTURE_SIZE	(1024ul + 76800ul)
+#define PICTURE_SIZE	(1024ul + K2_BITMAP_BYTES)
 
 __noinline void set_palette(char color, char r, char g, char b)
 {
@@ -207,7 +207,7 @@ __noinline bool load_picture(const char * name)
 		{
 			set_palette(0, first[2], first[1], first[0]);
 			ok = read_file_far(VKY_CLUT0 + 4, 1020) == 1020 &&
-				read_file_far(K2_BITMAP, file_size() - 1024) == 76800ul;
+				read_file_far(K2_BITMAP, file_size() - 1024) == K2_BITMAP_BYTES;
 		}
 	}
 	close_file();

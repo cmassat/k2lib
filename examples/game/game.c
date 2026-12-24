@@ -5,14 +5,14 @@
 //
 // Put any MP3 on the card as K2TEST.MP3. Without one, a round is 60 seconds.
 #include <k2.h>
+
 #include "../tiles/land.h"
+
+static far_t ship_pixels, mine_pixels, coin_pixels;
 
 #define SONG	"K2TEST.MP3"
 #define THINGS	8               // sprites 1 to 8
 #define MINES	3               // the first ones are mines
-#define SHIP_AT	K2_SPRITES
-#define MINE_AT	(K2_SPRITES + 256)
-#define COIN_AT	(K2_SPRITES + 512)
 
 static const char mine_art[] =
 	"-  --  -"
@@ -112,17 +112,17 @@ static bool play(bool music)
 	make_sky();
 	make_tiles();
 	make_maps();
-	make_sprite(SHIP_AT, ship_art);
-	make_sprite(MINE_AT, mine_art);
-	make_sprite(COIN_AT, coin_art[0]);
-	make_sprite(COIN_AT + 64, coin_art[1]);
-	sprite_image(0, SHIP_AT, 16);
+	make_sprite(ship_pixels, ship_art);
+	make_sprite(mine_pixels, mine_art);
+	make_sprite(coin_pixels, coin_art[0]);
+	make_sprite(coin_pixels + 64, coin_art[1]);
+	sprite_image(0, ship_pixels, 16);
 	sprite_move(0, x, y);
 	sprite_show(0);
 	for (char i = 0; i < THINGS; i++)
 	{
 		new_thing(i, 330 + 41 * i);
-		sprite_image(1 + i, i < MINES ? MINE_AT : COIN_AT, 8);
+		sprite_image(1 + i, i < MINES ? mine_pixels : coin_pixels, 8);
 		sprite_move(1 + i, thing_x[i], thing_y[i]);
 		sprite_show(1 + i);
 	}
@@ -157,7 +157,7 @@ static bool play(bool music)
 		for (char i = 0; i < THINGS; i++)
 		{
 			if (i >= MINES && (frames & 15) == i)   // turn one coin at a time
-				sprite_image(1 + i, COIN_AT + ((frames & 16) ? 64 : 0), 8);
+				sprite_image(1 + i, coin_pixels + ((frames & 16) ? 64 : 0), 8);
 			sprite_move(1 + i, thing_x[i], thing_y[i]);
 		}
 
@@ -226,6 +226,11 @@ static bool play(bool music)
 
 int main(void)
 {
+	ship_pixels = gfx_alloc(256);
+	mine_pixels = gfx_alloc(64);
+	coin_pixels = gfx_alloc(128);
+	if (!ship_pixels || !mine_pixels || !coin_pixels || !alloc_land())
+		return 1;
 	init_text();
 	init_input();
 	init_psg();

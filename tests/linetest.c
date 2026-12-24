@@ -2,6 +2,7 @@
 // arrived: 45 + 2 * line, but line 0 comes early, in the vertical blank. Then a picture for 6 seconds: a sky in 24 colours, and the same 8
 // sprites in 6 rows, each filling its white frames.
 #include <k2.h>
+#include "addresses.h"
 
 #define BACK		0xf0100dul
 #define SPRITES		0xf01900ul

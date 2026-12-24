@@ -81,6 +81,8 @@ Use `-O0` to `-O3`, never `-Os`: its code goes wrong on a 65816 in native mode.
 
 ## Next
 
+- [Save and restore a bitmap](README.md#save-and-restore-a-background) without choosing an SRAM address.
+
 - [README.md](README.md) lists what to start and what to call every frame for
   graphics, sound, files and input.
 - `examples/` has a small program for each feature, and `examples/game` uses nearly

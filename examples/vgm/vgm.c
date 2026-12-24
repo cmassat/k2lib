@@ -2,7 +2,9 @@
 // what each half does. Any OPL2 or OPL3 .vgm file with that name will do.
 #include <k2.h>
 
-#define ROOM	0x40000ul               // from K2_MUSIC to the end of the free RAM
+#define ROOM 0x40000ul
+static far_t song_data;
+
 
 static const char * const	names[3] = {"ALL VOICES", "ONLY VOICES 0-8", "ONLY VOICES 9-17"};
 
@@ -42,14 +44,14 @@ static void silence(far_t song, unsigned long size, char command)
 static bool start(char which)
 {
 	status("LOADING");
-	if (!load_file("PRELUDE.VGM", K2_MUSIC, ROOM))
+	if (!load_file("PRELUDE.VGM", song_data, ROOM))
 	{
 		status(file_error() == K2_FILE_NOT_FOUND ? "PRELUDE.VGM IS NOT ON THE CARD" : "CARD ERROR");
 		return false;
 	}
 	if (which)
-		silence(K2_MUSIC, file_size(), which == 1 ? 0x5f : 0x5e);
-	if (!vgm_play(K2_MUSIC, file_size(), false))
+		silence(song_data, file_size(), which == 1 ? 0x5f : 0x5e);
+	if (!vgm_play(song_data, file_size(), false))
 	{
 		status("NOT AN OPL2 OR OPL3 SONG");
 		return false;
@@ -60,6 +62,9 @@ static bool start(char which)
 
 int main(void)
 {
+	song_data = sram_alloc(ROOM);
+	if (!song_data)
+		return 1;
 	init_text();
 	init_input();
 	init_opl();

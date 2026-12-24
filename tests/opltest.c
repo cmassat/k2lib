@@ -1,6 +1,7 @@
 // OPL3 notes and VGM songs. TEST.VGM, made by mkcard.py, has every awkward thing a song
 // can have, and is loaded across a 64 KB boundary. tests/run.sh checks the registers.
 #include <k2.h>
+#include "addresses.h"
 
 #define SONG	(K2_MUSIC + 0xff40)
 

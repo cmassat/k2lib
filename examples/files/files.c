@@ -2,7 +2,7 @@
 // It only ever writes or deletes a file called K2 NOTE.TXT.
 #include <k2.h>
 
-#define LIST	0x060000ul      // the folder's entries
+static far_t entries;
 #define MOST	1024            // of them
 #define ROWS	40
 #define NOTE	"K2 NOTE.TXT"
@@ -14,7 +14,7 @@ static char					path[256];
 
 static void get(unsigned i)
 {
-	far_read(&entry, LIST + order[i] * (unsigned long)sizeof(entry), sizeof(entry));
+	far_read(&entry, entries + order[i] * (unsigned long)sizeof(entry), sizeof(entry));
 }
 
 static void status(const char * text)
@@ -57,7 +57,7 @@ static void draw(void)
 
 static void list(void)
 {
-	unsigned	n = load_dir(LIST, MOST * 64ul);
+	unsigned	n = load_dir(entries, MOST * 64ul);
 
 	if (!n && file_error())
 		error();
@@ -65,7 +65,7 @@ static void list(void)
 	for (char pass = 0; pass < 2; pass++)
 		for (unsigned i = 0; i < n; i++)
 		{
-			far_read(&entry, LIST + i * (unsigned long)sizeof(entry), sizeof(entry));
+			far_read(&entry, entries + i * (unsigned long)sizeof(entry), sizeof(entry));
 			bool	folder = (entry.attr & K2_DIR_FOLDER) != 0;
 			if (folder == (pass == 0) && !(entry.name[0] == '.' && entry.length == 1))
 			{
@@ -133,6 +133,9 @@ static void write_note(void)
 
 int main(void)
 {
+	entries = sram_alloc(MOST * 64ul);
+	if (!entries)
+		return 1;
 	init_text();
 	init_input();
 	text_goto(2, 2);

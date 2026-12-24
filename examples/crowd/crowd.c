@@ -2,8 +2,9 @@
 // way down. STOP (Esc) ends it and shows how it went.
 #include <k2.h>
 
+static far_t ball_pixels;
+
 #define BALLS		128
-#define BALL_AT		K2_SPRITES      // four of them, 256 bytes each
 
 static int		x[BALLS], y[BALLS];     // in quarter pixels
 static signed char	dx[BALLS], dy[BALLS];
@@ -35,12 +36,15 @@ static void make_balls(void)
 			char	s = light < 12 ? 5 : light < 60 ? 4 : light < 140 ? 3 : light < 260 ? 2 : light < 380 ? 1 : 0;
 			art[i] = u * u + v * v < 250 ? 40 + 6 * b + s : 0;
 		}
-		far_write(BALL_AT + 256 * b, art, 256);
+		far_write(ball_pixels + 256 * b, art, 256);
 	}
 }
 
 int main(void)
 {
+	ball_pixels = gfx_alloc(1024);
+	if (!ball_pixels)
+		return 1;
 	init_text();
 	init_input();
 	init_bitmap();
@@ -80,7 +84,7 @@ int main(void)
 			}
 			x[i] = a;
 			y[i] = b;
-			crowd_add(a >> 2, b >> 2, BALL_AT + ((unsigned)(i & 3) << 8), 16, 0);
+			crowd_add(a >> 2, b >> 2, ball_pixels + ((unsigned)(i & 3) << 8), 16, 0);
 		}
 		out += crowd_show(sky);
 		wait_frame();

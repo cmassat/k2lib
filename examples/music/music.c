@@ -2,6 +2,9 @@
 // an MP3, a WAV or a MIDI song from the SD card underneath if you like.
 #include <k2.h>
 
+#define ROOM 0x40000ul
+static far_t song_data;
+
 enum Page { PSG, SID, SYNTH, FILES };
 
 #define OCTAVES		3               // the whole range of the keys and octaves is C3 to C7
@@ -258,7 +261,7 @@ static void start_song(char which)
 		mp3 = init_mp3();
 	// names[which], not names[3]: oscar64 v1.32.273 gets the address of names[3] wrong.
 	bool	ok = which == 3
-		? load_file(names[which], K2_MUSIC, 0x40000) && midi_play(K2_MUSIC, file_size())
+		? load_file(names[which], song_data, ROOM) && midi_play(song_data, file_size())
 		: stream_mp3(names[which]);
 	if (ok)
 	{
@@ -378,6 +381,9 @@ static void typed(char c)
 
 int main(void)
 {
+	song_data = sram_alloc(ROOM);
+	if (!song_data)
+		return 1;
 	bool	held[PIANO];
 
 	init_text();

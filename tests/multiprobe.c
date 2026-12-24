@@ -11,6 +11,7 @@
 // Result on a K2, 2026-12-23: three complete rows, so multiplexing works, and one
 // line to spare was enough. Needs real hardware: the emulator has no beam.
 #include <k2.h>
+#include "addresses.h"
 
 #define SPRITES		0xf01900ul
 #define RAST_ROW	0xf0101aul

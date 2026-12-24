@@ -4,6 +4,7 @@
 // Of the solid squares yellow is in front, then cyan, then orange.
 // The four letters F: plain, mirrored left to right, upside down, and both.
 #include <k2.h>
+#include "addresses.h"
 
 static int	failed;
 

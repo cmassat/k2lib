@@ -3,6 +3,7 @@
 // square, so any red is an error. Yellow (map 0) must be in front of cyan
 // (map 1), and the grey sprite in front of both.
 #include <k2.h>
+#include "addresses.h"
 
 #define W	64
 #define H	50
