@@ -280,7 +280,9 @@ the background. See `examples/picture`.
 
 Call `init_sd()` once. Each successful `bitmap_load()` returns `true` and
 stores a handle to a separate bitmap in SRAM until you call `bitmap_free()`.
-See [the two-image example](examples/beach/beach.c).
+See [the two-image example](examples/beach/beach.c), or
+[examples/twopics/twopics.c](examples/twopics/twopics.c) for loading two raw
+images from a single file with `bitmap_alloc()`.
 
 ```c
 if (!init_sd()) return 1;
@@ -364,7 +366,7 @@ All three allocators share the 32-block limit. Release graphics blocks with
 `sram_free` after the hardware has stopped using them. Allocate once when
 setting up a scene and reuse those buffers across frames.
 
-The alpha API replaces `K2_SPRITES`, `K2_TILES` and `K2_MAPS` with
+v0.6 replaces `K2_SPRITES`, `K2_TILES` and `K2_MAPS` with
 `gfx_alloc`, and `K2_MUSIC` with `sram_alloc`. The display buffer remains
 at `K2_BITMAP`. Avoid manual writes into either pool outside your own blocks.
 
@@ -707,7 +709,7 @@ Drawing on the bitmap is what costs most, so redraw only what has changed.
 | `$040000-$052BFF` | bitmap, once `init_bitmap` or `show_bitmap` is called |
 | `$052C00-$0FFFFF` | `gfx_alloc` for sprites, tiles and maps |
 | `$100000-$107580` | text and colour planes |
-| `$108000-$1FFFFF` | shared pool for `sram_alloc` and `bitmap_alloc` |
+| `$108000-$1FFFFF` | shared pool for `sram_alloc`, `bitmap_alloc` and `bitmap_load` |
 
 ## Rules
 
