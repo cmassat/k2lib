@@ -3,6 +3,8 @@
 // ---- SIDs. Their registers cannot be read back.
 
 #define SID_LEFT	0xf01400ul      // the right one is $100 further on
+#define SYS1		0xf016a1ul
+#define SID_STEREO	0x08            // off after power-on: both SIDs in both speakers
 
 static char		sid_wave[6];
 
@@ -32,6 +34,7 @@ __noinline void init_sid(void)
 {
 	init_flat_mem();
 	k2_codec_open();
+	far_poke(SYS1, far_peek(SYS1) | SID_STEREO);
 	for (char chip = 0; chip < 2; chip++)
 	{
 		for (char i = 0; i < 24; i++)

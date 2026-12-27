@@ -169,7 +169,7 @@ music() {
 
 sid() {
     build examples/sid/sid.c || return 1
-    emu sid --frames 900 --expect 'SID DONE' --io 140e=3f --io 140f=2d --io 1412=40 \
+    emu sid --frames 900 --expect 'SID DONE' --io 16a1=48 --io 140e=3f --io 140f=2d --io 1412=40 \
         --io 1504=20 --io 1418=0f --io 1518=0f
     return $r
 }

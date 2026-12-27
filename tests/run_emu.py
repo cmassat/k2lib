@@ -114,6 +114,7 @@ class Bus:
         self.io[0x166C:0x1670] = b'\xff' * 4
         self.io[0x1660:0x1664] = b'\xff' * 4
         self.io[0x16A7] = 0x11
+        self.io[0x16A1] = 0x40          # as on a K2: SID stereo is off
         self.pc = 0
         self.sound = []
         self.opl, self.opl_reg = [], 0  # (frame, register, value)

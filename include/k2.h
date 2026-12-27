@@ -342,7 +342,7 @@ enum K2Wave
 	K2_TRIANGLE = 0x10, K2_SAW = 0x20, K2_PULSE = 0x40, K2_NOISE = 0x80
 };
 
-void init_sid(void);                // silent, full volume, no filter
+void init_sid(void);                // silent, full volume, no filter, stereo
 // Attack, decay and release are speeds, sustain is a level; all 0 to 15.
 void sid_voice(char voice, K2Wave wave, char attack, char decay, char sustain, char release);
 void sid_pulse(char voice, unsigned width);     // 0 to 4095; init_sid sets 2048, square
