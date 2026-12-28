@@ -374,6 +374,39 @@ bool vgm_play(far_t song, unsigned long size, bool loop);   // false if it is no
 bool vgm_update(void);              // once per frame; false when the song has ended
 void vgm_stop(void);
 
+// WizFi360 Wi-Fi module. These calls wait for the module, a join for up to 40 seconds.
+// false: see wifi_error().
+enum K2WifiError
+{
+	K2_WIFI_OK,
+	K2_WIFI_TIMEOUT,            // joining: the network did not answer
+	K2_WIFI_PASSWORD,           // joining: wrong password
+	K2_WIFI_NOT_FOUND,          // joining: no such network in range
+	K2_WIFI_FAILED,             // joining: anything else
+	K2_WIFI_NO_REPLY,           // from the module
+	K2_WIFI_REFUSED,            // the module said ERROR; or nothing answers at that address
+	K2_WIFI_BAD_NAME            // empty, or too long
+};
+
+bool init_wifi(void);               // ends any connection, stays on the network
+bool wifi_reset(void);              // restart the module; it then joins its saved network
+// Leave the network. The module joins it again at the next reset or power-on, unless
+// forget is true. The password stays in the module until another one is saved.
+bool wifi_leave(bool forget);
+// Name up to 32 characters, password up to 64, "" for none. save: also join it at
+// every power-on.
+bool wifi_join(const char * ssid, const char * password, bool save);
+bool wifi_network(char * ssid);     // to 33 bytes; false: not on a network
+// The K2's address, to 16 bytes. After a reset it takes some seconds: wait up to so many.
+bool wifi_address(char * ip, char seconds);
+char wifi_error(void);              // K2WifiError of the last call
+const char * wifi_reply(void);      // the module's last line, for error messages
+
+// One TCP connection at a time, for sending: what comes back is thrown away.
+bool tcp_open(const char * host, unsigned port);    // address or name
+bool tcp_send(const void * data, unsigned len);
+void tcp_close(void);
+
 // Restart the K2, for leaving a program. Does not return.
 void k2_reset(void);
 

@@ -255,6 +255,20 @@ gfx() {
     return $r
 }
 
+# A made-up WizFi360. The network's name and password need escaping in AT commands.
+wifi() {
+    build tests/wifitest.c && build examples/printer/printer.c || return 1
+    emu wifitest --steps 9001 --frames 5000 --wifi "$K2_OUT/wifi.bin" --expect 'WIFITEST PASSED' --reject BAD
+    emu wifitest --steps 9001 --frames 2500 --expect 'NO MODULE: ERROR 5'
+    python3 -c "import sys; sys.exit(open('$K2_OUT/wifi.bin', 'rb').read() != bytes(i * 7 & 255 for i in range(5000)))" ||
+        { echo "wifitest: other bytes arrived"; r=1; }
+    # P prints, then any key, and L leaves the network.
+    emu printer --steps 9001 --frames 2700 --wifi "$K2_OUT/page.bin" \
+        --input 500:key:41:1,503:key:41:0,2500:key:41:1,2503:key:41:0,2580:key:42:1,2583:key:42:0 --expect 'DONE'
+    python3 tests/checkpage.py "$K2_OUT/page.bin" "$K2_OUT/page.png" || r=1
+    return $r
+}
+
 # files CARD [--bad-sector N]: every line filetest.c should print
 files() {
     c=build/card/$1; shift
@@ -270,7 +284,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file write files_demo mp3 mp3stop input mouse gfx sprites line crowd tiles game midi sid opl vgm music'
+groups='base file write files_demo mp3 mp3stop input mouse gfx sprites line crowd tiles game midi sid opl vgm music wifi'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

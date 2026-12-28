@@ -37,6 +37,7 @@ the compiler. What it gets is access to the whole machine.
 | `src/audio/` | `k2_psg.c`, `k2_sid.c`, `k2_midi.c` (SAM2695), `k2_opl.c` (OPL3), `k2_mp3.c` and its 65816 driver |
 | `src/gfx/` | `k2_gfx.c` (bitmap), `k2_image.c` (image loader), `k2_sprite.c`, `k2_crowd.c` (multiplexer), `k2_line.c` (line interrupt), `k2_tile.c` |
 | `src/input/` | `k2_input.c`: keyboards, mouse and joysticks; `k2_mouse.c`: the mouse calls |
+| `src/net/` | `k2_wifi.c`: WizFi360 Wi-Fi module |
 | `src/fat/` | `k2_file.c` (reading), `k2_write.c` (folders, writing) and the 65816 SD card and FAT32 drivers |
 | `src/k2file.asm` | 65816: joins the SD card and MP3 drivers to the C code |
 
@@ -106,6 +107,7 @@ Then add what the program needs:
 | Synth notes and songs | `init_midi()`, `midi_play()` | `midi_update()` |
 | OPL3 notes and VGM songs | `init_opl()`, `opl_note()`, `vgm_play()` | `vgm_update()` |
 | Keyboard, mouse and joysticks | `init_input()`, `mouse_show()` | `input_update()` |
+| Wi-Fi, sending over TCP | `init_wifi()`, `wifi_join()`, `tcp_open()` | |
 
 - **More source files:** oscar64 does not link object files. A header names its own
   source file with `#pragma compile("enemy.c")`, and including it is enough.
@@ -675,6 +677,40 @@ names. The scripts beside them made both, and both are under k2lib's license.
 On a K2, notes from 262 to 3520 Hz were in tune by microphone. `SONG.VGM` and seven
 other OPL3 songs played, and voices 0-8 and 9-17 were each heard on their own.
 
+## Wi-Fi and printing
+
+For a WizFi360 module. It remembers a network, and joins it at power-on.
+
+```c
+char ip[16];
+if (!init_wifi())
+    printf("no module\n");
+else if (!wifi_address(ip, 10) && !wifi_join("My network", "password", true))   // true: save
+    printf("error %d: %s\n", wifi_error(), wifi_reply());
+else if (tcp_open("192.168.1.100", 9100)) {     // address or name, port
+    tcp_send("Hello, printer!\r\n\f", 18);
+    tcp_close();
+}
+```
+
+| Call | What it does |
+| --- | --- |
+| `wifi_reset()` | restarts the module, which then joins its saved network |
+| `wifi_leave(false)` | leaves the network until the next reset or power-on |
+| `wifi_leave(true)` | leaves it, and stops joining at power-on. The password stays in the module |
+| `wifi_join(name, password, save)` | joins; the error tells a wrong password from an unknown network |
+| `wifi_network(name)`, `wifi_address(ip, seconds)` | what it is connected to |
+
+- **They wait:** a join can take 40 seconds, `tcp_open` 25. Music stops meanwhile.
+- **Sending only:** one connection at a time, and what comes back is thrown away. There
+  is no encryption. About 41 KB took less than 30 seconds.
+- **2.4 GHz only,** and networks with a name and password. Not those that also ask for a user name.
+
+`examples/printer` is a menu for all of this. It prints a page with text and the bitmap,
+in PCL on port 9100, which most laser printers know. Printers that only do AirPrint do not.
+If `tcp_open` fails although the printer is on, the router may keep Wi-Fi devices apart. On
+one mesh network it worked once the printer was on 5 GHz and only the K2 on 2.4 GHz.
+
 ## Sound test
 
 `examples/music` turns the keyboard into a piano for the PSG, the SIDs and the
@@ -761,6 +797,10 @@ and `tests/linemp3.c`: a minute of MP3 with 30 line interrupts a frame and none 
 `tests/crowdtest.c` and `examples/crowd` ran on it as well, with no frame late.
 So did `tests/mousetest.c` and `examples/piano`, with a PS/2 mouse plugged in
 directly, and the first of them also with a mouse and a keyboard on a Y cable.
+`examples/printer` printed its page from the K2 on 2026-12-28 (Brother HL-L2460DW, first by way
+of a relay on a PC, then directly), and `wifi_reset` joined the saved network again. Joining and
+leaving a network from its menu worked there too. Wrong passwords, unknown networks and names
+with special characters have run in emulation only, with `tests/wifitest.c`.
 `tests/writetest.c` has run in emulation only. It writes many files, so do not run it
 on a card you care about.
 

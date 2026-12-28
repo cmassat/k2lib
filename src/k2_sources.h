@@ -17,3 +17,4 @@
 #pragma compile("audio/k2_sid.c")
 #pragma compile("audio/k2_midi.c")
 #pragma compile("audio/k2_opl.c")
+#pragma compile("net/k2_wifi.c")

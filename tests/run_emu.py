@@ -95,10 +95,137 @@ class Card:
         self.out = deque([0xFF, *reply])
 
 
+class Wifi:
+    """A WizFi360 that knows one network. It starts as another program may leave it: in
+    transparent mode, echo on, with a server. Its newest byte stays in the UART until
+    another one follows, as on a K2. `sent` is what arrived over TCP."""
+    SSID, PASSWORD = 'My "Net", a\\b', 'pa,ss"w\\rd'
+    HOST = '"192.168.1.100",9100'
+
+    def __init__(self, bus):
+        self.bus, self.out, self.later = bus, deque(), []
+        self.got, self.sent, self.log = bytearray(), bytearray(), []
+        self.transparent = self.echo = self.server = self.mux = self.saved = self.auto = True
+        self.joined, self.tcp, self.want, self.tries, self.busy = True, False, 0, 0, 1
+        self.last = 0                   # frame of the last byte received
+
+    def say(self, *lines, wait=0):
+        data = ''.join('\r\n' + t + '\r\n' for t in lines).encode()
+        self.later.append((self.bus.frame + wait, data))
+
+    def tick(self):
+        while self.later and self.later[0][0] <= self.bus.frame:
+            self.out.extend(self.later.pop(0)[1])
+
+    def empty(self):
+        self.tick()
+        return len(self.out) < 2
+
+    def read(self):
+        if self.empty():
+            raise Fault('UART read while empty')
+        return self.out.popleft()
+
+    def write(self, v):
+        gap, self.last = self.bus.frame - self.last, self.bus.frame
+        if self.want:
+            self.sent.append(v)
+            self.want -= 1
+            if not self.want:
+                self.say('Recv', 'SEND OK', wait=1)
+            return
+        if self.transparent:
+            self.got = bytearray() if gap > 60 else self.got
+            self.got.append(v)
+            self.quiet = self.bus.frame
+            if self.got == b'+++':
+                self.transparent, self.got = False, bytearray()
+            return
+        if self.echo:
+            self.out.append(v)
+        self.got.append(v)
+        if v == 10:
+            line, self.got = self.got.decode('latin1').strip(), bytearray()
+            self.log.append(line)
+            self.run(line)
+
+    def join(self, text):
+        parts, part, text = [], None, iter(text)
+        for c in text:
+            if part is None:
+                part = '' if c == '"' else None
+            elif c == '\\':
+                part += next(text)
+            elif c == '"':
+                parts, part = parts + [part], None
+            else:
+                part += c
+        self.joined = False
+        bad = 3 if parts[0] != self.SSID else 2 if parts[1] != self.PASSWORD else 0
+        if bad:
+            self.say(f'+CWJAP_CUR:{bad}', '', 'FAIL', wait=90)
+        else:
+            self.joined = True
+            self.say('WIFI CONNECTED', 'WIFI GOT IP', 'OK', wait=90)
+        return not bad
+
+    def run(self, c):
+        ok = True
+        if c == 'AT+RST':
+            self.say('OK')
+            self.say('ready', wait=60)
+            self.echo, self.mux, self.server, self.tcp = True, False, False, False
+            self.joined = self.saved and self.auto
+            return
+        if c[:9] == 'AT+CWJAP_' and c[12:13] == '=':
+            if self.join(c[13:]) and c[9:12] == 'DEF':
+                self.saved = True
+            return
+        if c == 'ATE0':
+            self.echo = False
+        elif c == 'AT+CWQAP':
+            self.joined = self.tcp = False
+            self.say('OK', 'WIFI DISCONNECT')
+            return
+        elif c.startswith('AT+CWAUTOCONN='):
+            self.auto = c[-1] == '1'
+        elif c == 'AT+CWJAP_CUR?':
+            name = self.SSID.replace('\\', '\\\\').replace('"', '\\"').replace(',', '\\,')
+            self.say(f'+CWJAP_CUR:"{name}","00:11:22:33:44:55",6,-50' if self.joined else 'No AP')
+        elif c == 'AT+CIFSR':
+            self.say(f'+CIFSR:STAIP,"{"192.168.1.42" if self.joined else "0.0.0.0"}"')
+        elif c == 'AT+CIPSERVER=0':
+            self.server = False
+        elif c == 'AT+CIPMUX=0':
+            ok = not self.server
+            self.mux = not ok
+        elif c == 'AT+CIPCLOSE':
+            ok, self.tcp = self.tcp, False
+        elif c.startswith('AT+CIPSTART="TCP",'):
+            self.tries += 1
+            ok = self.tcp = self.joined and c[18:] == self.HOST and self.tries > 1
+            if ok:
+                self.say('CONNECT')
+        elif c.startswith('AT+CIPSEND='):
+            if self.busy:
+                self.busy -= 1
+                self.say('busy p...')
+                return
+            if self.tcp and 0 < int(c[11:]) <= 2048:
+                self.want = int(c[11:])
+                self.say('OK')
+                self.later.append((self.bus.frame, b'> '))
+                return
+            ok = False
+        elif c not in ('AT', 'AT+CIPMODE=0', 'AT+CIPCLOSE=5', 'AT+CWMODE_DEF=1', 'AT+CWMODE_CUR=1'):
+            raise Fault(f'unexpected Wi-Fi command {c!r}')
+        self.say('OK' if ok else 'ERROR')
+
+
 class Bus:
     """The VS1053b is a sink: always ready, FIFO always empty. `sound` logs
     (frame, byte) for everything sent to it."""
-    card = None
+    card = wifi = None
     frame = 0
     spi = 0xFF
 
@@ -183,6 +310,10 @@ class Bus:
             if self.ps2[ch]:
                 self.ps2_reg[ch] = self.ps2[ch].popleft()
             return v
+        if m is self.io and i == 0x1D80 and self.wifi:
+            return 4 | self.wifi.empty() << 1
+        if m is self.io and i == 0x1D81 and self.wifi:
+            return self.wifi.read()
         if m is self.io and i == 0x1DC1:
             return 0xFE | (not self.keys)
         if m is self.io and i == 0x1DC0:
@@ -227,6 +358,8 @@ class Bus:
                     cmd = self.io[0x1641]
                     self.mouse_on |= cmd == 0xF4
                     self.ps2[ch].extend(b'\xfa\x00' if cmd == 0xF2 else b'\xfa')
+        if m is self.io and i == 0x1D81 and self.wifi:
+            self.wifi.write(v)
         if m is self.io and i == 0x1707:
             self.sound.append((self.frame, v))
         if m is self.io and i == 0x1DA1:
@@ -401,6 +534,7 @@ def main():
     ap.add_argument('--sd', help='SD card image')
     ap.add_argument('--writes', help='let the card be written, and keep the sectors in this file')
     ap.add_argument('--bad-sector', type=int, action='append', default=[])
+    ap.add_argument('--wifi', help='connect a WizFi360, and keep what it is told to send in this file')
     ap.add_argument('--sound', help='the VS1053b must be sent exactly this file')
     ap.add_argument('--rate', type=int, default=16000, help='its bytes per second')
     ap.add_argument('--input', default='', help='FRAME:key|joy|ps2:N:0|1, comma separated')
@@ -420,6 +554,7 @@ def main():
 
     bus = Bus()
     bus.mouse = o.mouse
+    bus.wifi = Wifi(bus) if o.wifi else None
     if o.sd:
         bus.card = Card(o.sd, o.bad_sector, bool(o.writes))
     events = {}
@@ -469,6 +604,8 @@ def main():
     if not o.quiet:
         print(screen)
     ok = not state.startswith('FAULT')
+    if o.wifi:
+        open(o.wifi, 'wb').write(bus.wifi.sent)
     if o.writes:
         with open(o.writes, 'wb') as f:
             for n, data in bus.card.log:
