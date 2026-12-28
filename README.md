@@ -37,7 +37,7 @@ the compiler. What it gets is access to the whole machine.
 | `src/audio/` | `k2_psg.c`, `k2_sid.c`, `k2_midi.c` (SAM2695), `k2_opl.c` (OPL3), `k2_mp3.c` and its 65816 driver |
 | `src/gfx/` | `k2_gfx.c` (bitmap), `k2_image.c` (image loader), `k2_sprite.c`, `k2_crowd.c` (multiplexer), `k2_line.c` (line interrupt), `k2_tile.c` |
 | `src/input/` | `k2_input.c`: keyboards, mouse and joysticks; `k2_mouse.c`: the mouse calls |
-| `src/net/` | `k2_wifi.c`: WizFi360 Wi-Fi module |
+| `src/net/` | `k2_wifi.c`: Wi-Fi and TCP with a WizFi360 module |
 | `src/fat/` | `k2_file.c` (reading), `k2_write.c` (folders, writing) and the 65816 SD card and FAT32 drivers |
 | `src/k2file.asm` | 65816: joins the SD card and MP3 drivers to the C code |
 
@@ -107,7 +107,8 @@ Then add what the program needs:
 | Synth notes and songs | `init_midi()`, `midi_play()` | `midi_update()` |
 | OPL3 notes and VGM songs | `init_opl()`, `opl_note()`, `vgm_play()` | `vgm_update()` |
 | Keyboard, mouse and joysticks | `init_input()`, `mouse_show()` | `input_update()` |
-| Wi-Fi, sending over TCP | `init_wifi()`, `wifi_join()`, `tcp_open()` | |
+| Wi-Fi | `init_wifi()`, `wifi_join()` | |
+| Sending, printing on a network printer | `init_wifi()`, `tcp_open()`, `tcp_send()` | |
 
 - **More source files:** oscar64 does not link object files. A header names its own
   source file with `#pragma compile("enemy.c")`, and including it is enough.
@@ -677,39 +678,148 @@ names. The scripts beside them made both, and both are under k2lib's license.
 On a K2, notes from 262 to 3520 Hz were in tune by microphone. `SONG.VGM` and seven
 other OPL3 songs played, and voices 0-8 and 9-17 were each heard on their own.
 
-## Wi-Fi and printing
+## Wi-Fi
 
-For a WizFi360 module. It remembers a network, and joins it at power-on.
+For a K2 with a WizFi360 module. The module remembers one network and joins it at power-on,
+so a program often only has to wait for the address.
 
 ```c
-char ip[16];
-if (!init_wifi())
-    printf("no module\n");
-else if (!wifi_address(ip, 10) && !wifi_join("My network", "password", true))   // true: save
-    printf("error %d: %s\n", wifi_error(), wifi_reply());
-else if (tcp_open("192.168.1.100", 9100)) {     // address or name, port
-    tcp_send("Hello, printer!\r\n\f", 18);
-    tcp_close();
+#include <k2.h>
+
+int main(void)
+{
+    char ip[16];
+
+    init_text();
+    if (!init_wifi())
+        printf("No reply from the Wi-Fi module\n");
+    else if (wifi_address(ip, 10) ||                            // already on a network?
+             (wifi_join("My network", "password", true) && wifi_address(ip, 10)))
+        printf("Connected: %s\n", ip);
+    else
+        printf("Error %d: %s\n", wifi_error(), wifi_reply());
+
+    for (;;)
+        wait_frame();
 }
 ```
 
 | Call | What it does |
 | --- | --- |
-| `wifi_reset()` | restarts the module, which then joins its saved network |
+| `init_wifi()` | finds the module and ends an old connection. Call it first; it stays on the network |
+| `wifi_join(name, password, save)` | joins a network. `save`: also at every power-on. `""` for no password |
 | `wifi_leave(false)` | leaves the network until the next reset or power-on |
 | `wifi_leave(true)` | leaves it, and stops joining at power-on. The password stays in the module |
-| `wifi_join(name, password, save)` | joins; the error tells a wrong password from an unknown network |
-| `wifi_network(name)`, `wifi_address(ip, seconds)` | what it is connected to |
+| `wifi_reset()` | restarts the module, which then joins its saved network |
+| `wifi_network(name)` | the network's name, to 33 bytes. `false`: not on one |
+| `wifi_address(ip, seconds)` | the K2's address, to 16 bytes. Waits up to so many seconds for it |
+| `tcp_open(host, port)` | connects to an address or a name |
+| `tcp_send(data, length)` | sends bytes, up to 65,535 in one call |
+| `tcp_close()` | ends the connection |
+
+All but `tcp_close` return `false` if they fail. Then `wifi_error()` is one of these, and
+`wifi_reply()` the module's last line:
+
+| Error | | Meaning |
+| --- | --- | --- |
+| 1 | `K2_WIFI_TIMEOUT` | joining: the network did not answer |
+| 2 | `K2_WIFI_PASSWORD` | joining: wrong password |
+| 3 | `K2_WIFI_NOT_FOUND` | joining: no such network in range |
+| 4 | `K2_WIFI_FAILED` | joining: anything else |
+| 5 | `K2_WIFI_NO_REPLY` | the module does not answer |
+| 6 | `K2_WIFI_REFUSED` | the module said `ERROR`, or nothing answers at that address |
+| 7 | `K2_WIFI_BAD_NAME` | the name is empty, or something is too long |
 
 - **They wait:** a join can take 40 seconds, `tcp_open` 25. Music stops meanwhile.
-- **Sending only:** one connection at a time, and what comes back is thrown away. There
-  is no encryption. About 41 KB took less than 30 seconds.
-- **2.4 GHz only,** and networks with a name and password. Not those that also ask for a user name.
+- **Sending only:** one connection at a time, and what comes back is thrown away.
+- **No encryption:** others on the network can read what is sent.
+- **2.4 GHz only,** and not networks that ask for a user name as well as a password.
 
-`examples/printer` is a menu for all of this. It prints a page with text and the bitmap,
-in PCL on port 9100, which most laser printers know. Printers that only do AirPrint do not.
-If `tcp_open` fails although the printer is on, the router may keep Wi-Fi devices apart. On
-one mesh network it worked once the printer was on 5 GHz and only the K2 on 2.4 GHz.
+## Printing
+
+The K2 prints straight to a network printer, without a PC. The printer must know PCL and
+listen on port 9100, as most office laser printers do. Printers that only do AirPrint
+will not work.
+
+```c
+#include <k2.h>
+#include <string.h>
+
+#define ESC "\x1b"
+
+static const char page[] =
+    ESC "E"                                 // reset the printer
+    ESC "(s1p36v0s3b4148T" "Hello World!\r\n\r\n"           // Univers, 36 point, bold
+    ESC "(s0p12h0s0b4099T" "Printed by a Wildbits K2.\r\n"  // Courier, 12 per inch
+    "\f"                                    // eject the page
+    ESC "E";
+
+int main(void)
+{
+    char ip[16];
+    bool open = false;
+
+    init_text();
+    if (init_wifi() && wifi_address(ip, 10))
+        for (char i = 0; i < 3 && !open; i++)               // a sleeping printer can miss one
+            open = tcp_open("192.168.1.100", 9100);         // your printer's address
+    if (open && tcp_send(page, strlen(page)))
+        printf("Page sent\n");
+    else
+        printf("Error %d: %s\n", wifi_error(), wifi_reply());
+    if (open)
+        tcp_close();
+
+    for (;;)
+        wait_frame();
+}
+```
+
+Plain text works too: end lines with `\r\n` and the page with `\f`. PCL adds commands that start
+with ESC (`$1B`), such as these:
+
+| Command | Effect |
+| --- | --- |
+| `ESC E` | reset |
+| `ESC &l0O`, `ESC &l1O` | portrait, landscape |
+| `ESC (s3B`, `ESC (s0B` | bold on, off |
+| `ESC &d0D`, `ESC &d@` | underline on, off |
+| `ESC &a8L` | left margin, in columns |
+
+### The printer demo
+
+`examples/printer` is a menu for all of this. It prints a page with text and a picture:
+
+| Key | |
+| --- | --- |
+| J, L, F | join a network, leave it, leave and forget it |
+| R, S | reset the module, show the status |
+| A | enter the printer's address, `192.168.1.100` or `192.168.1.100:9100` |
+| P | print the page |
+| STOP | leave |
+
+To start with your printer's address, change `PRINTER` at the top of `printer.c`.
+
+### Printing the bitmap
+
+A printer does not know the K2's palette, so `print_bitmap()` in the demo turns the picture
+into black dots. Copy it into your own program:
+
+1. The palette gives each colour a brightness: `(blue + 5 * green + 2 * red) / 8`.
+2. Each pixel becomes 2 x 2 dots, and a 4 x 4 pattern of limits decides which are black.
+   So greys become patterns, and colours print as greys.
+3. Each row of 640 dots goes out as 80 bytes after `ESC *b80W`, at 150 dots per inch.
+
+The picture is 4.3 x 3.2 inches, and the page about 41 KB. It took less than 30 seconds.
+
+### If nothing prints
+
+- **Error 6 at `tcp_open`:** check the printer's address, that it is on, and that port 9100
+  ("raw" printing) is enabled in its settings.
+- **The PC can print, the K2 cannot:** the router may keep Wi-Fi devices apart. On one mesh
+  network, devices on the same band could not reach each other: it worked with the printer on
+  5 GHz and the K2 on 2.4 GHz. A cable from the printer to the router should do as well.
+- **It connects, but no page or odd characters come out:** the printer does not know PCL.
 
 ## Sound test
 
