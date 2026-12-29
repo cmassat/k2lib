@@ -244,23 +244,44 @@ void k2_mouse_place(int x, int y)
 	far_poke(MOUSE_Y + 1, k2_mouse_y >> 8);
 }
 
+// The first byte always has bit 3 set; $FA and $FE are answers to commands.
+static bool mouse_head(char v)
+{
+	return (v & 8) && v != 0xfa && v != 0xfe;
+}
+
 static void mouse_byte(char v)
 {
-	mouse_idle = 0;
-	// The first byte always has bit 3 set; $FA and $FE are answers to commands.
-	if (!mouse_count && (!(v & 8) || v == 0xfa || v == 0xfe))
+	if (!mouse_count && !mouse_head(v))
 		return;
 	mouse_packet[mouse_count++] = v;
 	if (mouse_count < 3)
 		return;
-	mouse_count = 0;
 
-	char	head = mouse_packet[0];
+	char	head = mouse_packet[0], x = mouse_packet[1], y = mouse_packet[2];
+	// More than 127 at once is not a hand's movement: a byte was lost, and this is the end
+	// of one report and the start of the next. Look for that start.
+	if ((head & 0xc0) || ((head << 3) ^ x) & 0x80 || ((head << 2) ^ y) & 0x80)
+	{
+		mouse_count = 0;
+		if (mouse_head(x))
+		{
+			mouse_packet[0] = x;
+			mouse_packet[1] = y;
+			mouse_count = 2;
+		}
+		else if (mouse_head(y))
+		{
+			mouse_packet[0] = y;
+			mouse_count = 1;
+		}
+		return;
+	}
+	mouse_count = mouse_idle = 0;
+
 	k2_mouse_new |= head & 7 & ~k2_mouse_now;
 	k2_mouse_now = head & 7;
-	if (head & 0xc0)                // moved too far to tell
-		return;
-	int		dx = mouse_packet[1], dy = mouse_packet[2];
+	int		dx = x, dy = y;
 	if (head & 0x10)
 		dx -= 256;
 	if (head & 0x20)
@@ -275,6 +296,8 @@ static void mouse_byte(char v)
 
 static char	ps2_last[2];            // byte before this one
 static bool	ps2_late[2];            // one byte is still in the data register
+static bool	ps2_check[2];           // look there once more in the next update
+static char	ps2_seen[2];            // what the last read gave
 static bool	ps2_keyboard[2];
 static char	ps2_wait;               // updates left for channel 0 to answer
 
@@ -314,27 +337,32 @@ static void ps2_byte(char ch, char v)
 }
 
 // Reading the data register gives the byte before, and moves the next one into it.
-// So the newest byte takes one more read, which is harmless when the FIFO is empty.
+// So the newest byte takes one more read, with the FIFO empty. If another byte comes just
+// before that read, it is in the register now and nothing tells: the FIFO is empty again.
+// But then the next read gives something else than this one did, and that is how it is
+// found. Only a byte with the same value would be missed.
 static void ps2_update(char ch)
 {
 	// Bounded, so a faulty device cannot hang the program.
 	for (char n = 0; n < 32; n++)
 	{
+		// Bytes of a mouse's report follow each other closely, often with the same value.
+		// So leave the newest one until the next comes, except the last one of a report.
+		// $AA $00 is a mouse that was plugged in.
+		bool	newest = k2_mouse_channel == ch ?
+			ps2_late[ch] && (mouse_count == 2 || ps2_last[ch] == 0xaa) : ps2_late[ch] || ps2_check[ch];
 		bool	more = !(far_peek(PS2_STATUS) & (1 << ch));
-		if (!more && !ps2_late[ch])
+		if (!more && !newest)
 			return;
-		char	v = far_peek(PS2_DATA + ch);
-		if (ps2_late[ch])
-			ps2_byte(ch, v);
+		char	v = far_peek(PS2_DATA + ch);    // soon after the status
+		bool	fresh = ps2_late[ch] || v != ps2_seen[ch];
+		ps2_seen[ch] = v;
 		ps2_late[ch] = more;
+		ps2_check[ch] = !more && fresh;
+		if (fresh)
+			ps2_byte(ch, v);
 		if (!more)
-		{
-			// Did another byte come just before that read? Then it is here now.
-			char	w = far_peek(PS2_DATA + ch);
-			if (w != v)
-				ps2_byte(ch, w);
 			return;
-		}
 	}
 }
 
@@ -348,7 +376,8 @@ void init_input(void)
 	for (char ch = 0; ch < 2; ch++)
 	{
 		ps2_last[ch] = 0;
-		ps2_late[ch] = ps2_keyboard[ch] = false;
+		ps2_seen[ch] = far_peek(PS2_DATA + ch);     // an old one
+		ps2_late[ch] = ps2_check[ch] = ps2_keyboard[ch] = false;
 	}
 	k2_mouse_channel = NO_MOUSE;
 	k2_mouse_now = k2_mouse_new = mouse_count = 0;
@@ -412,7 +441,11 @@ void input_update(void)
 		ps2_send(1, 0xf2);
 	}
 	if (mouse_count && ++mouse_idle > 8)
-		mouse_count = 0;            // the rest of that report is not coming
+	{
+		mouse_count = mouse_idle = 0;   // the rest of that report is not coming
+		ps2_late[k2_mouse_channel] = false;
+		ps2_seen[k2_mouse_channel] = far_peek(PS2_DATA + k2_mouse_channel);
+	}
 }
 
 char key_get(void)

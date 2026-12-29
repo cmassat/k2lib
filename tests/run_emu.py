@@ -301,6 +301,7 @@ class Bus:
         self.ps2 = [deque([0x1C, 0x1C]), deque()]       # left over from before the program ran
         self.ps2_reg = [0, 0]
         self.mouse, self.mouse_on = None, False         # its channel
+        self.stream = deque()                           # (instruction, byte) still on the mouse's wire
         self.keys, self.matrix = deque(), bytearray(row << 4 if not n else 0
                                                     for row in range(8) for n in range(2))
         self.io[0x1C00] = self.io[0x1C01] = 0xFF
@@ -321,6 +322,10 @@ class Bus:
         at, bit = {64: (0, 1), 65: (12, 1)}.get(n, (n // 8 * 2 + 1, 1 << n % 8))
         self.matrix[at] = self.matrix[at] & ~bit | (bit if on else 0)
         self.keys.extend(self.matrix)
+
+    def wire(self):
+        while self.stream and self.stream[0][0] <= self.cpu.count:
+            self.ps2[self.mouse].append(self.stream.popleft()[1])
 
     def where(self, a):
         flat, moved = self.mem_ctrl & 8, self.io_ctrl & 0x10
@@ -354,6 +359,8 @@ class Bus:
             return self.beam() >> 8 * (i & 1) & 0xFF
         if m is self.io and i in (0x1D00, 0x1D01):
             return self.spi if i & 1 else self.io[i] & 0x7F
+        if self.stream and m is self.io and 0x1642 <= i <= 0x1644:
+            self.wire()
         if m is self.io and i == 0x1644:
             return 0xFC | (not self.ps2[0]) | (not self.ps2[1]) << 1
         if m is self.io and i in (0x1642, 0x1643):      # one byte late, as on a K2
@@ -590,6 +597,7 @@ def main():
     ap.add_argument('--rate', type=int, default=16000, help='its bytes per second')
     ap.add_argument('--input', default='', help='FRAME:key|joy|ps2:N:0|1, comma separated')
     ap.add_argument('--mouse', type=int, help='PS/2 channel with a mouse, for FRAME:mouse:BYTE:1 in --input')
+    ap.add_argument('--mouse-stream', help='FRAME:FILE: from then on 3-byte reports, 100 a second, bytes 1 ms apart')
     ap.add_argument('--psg', help='HZ@FRAMES,... voice 0 must play these notes')
     ap.add_argument('--midi', help='this song must be sent to the synth, on time')
     ap.add_argument('--vgm', help='this song must be sent to the OPL3, on time')
@@ -612,6 +620,14 @@ def main():
     for e in filter(None, o.input.split(',')):
         at, what, n, on = e.split(':')
         events.setdefault(int(at), []).append((what, int(n), int(on)))
+    if o.mouse_stream:
+        at, path = o.mouse_stream.split(':', 1)
+        rng, start = random.Random(1), int(at) * o.steps
+        data = open(path, 'rb').read()
+        for k in range(0, len(data), 3):
+            t = start + int(o.steps * .6 * (k // 3)) + rng.randrange(o.steps // 10)
+            for n in range(3):
+                bus.stream.append((t + n * o.steps * 6 // 100, data[k + n]))
     cpu = cpu65816.CPU(bus)
     bus.cpu, bus.steps = cpu, o.steps
     seen = bytearray()

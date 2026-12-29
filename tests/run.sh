@@ -245,11 +245,16 @@ mouse() {
     set -- --steps 25001 --frames 90 --expect 'MOUSE: YES  X 200  Y 100' --expect 'HELD: 0 0 1  CLICKS: 1 0 1'
     emu mousetest "$@" --mouse 0 --input $m
     emu mousetest "$@" --mouse 1 --input $m,70:ps2:28:1,72:ps2:240:1,72:ps2:28:1 --expect '  a'
+    # Bytes at any moment, as from a real mouse: none may be lost.
+    build tests/mousejump.c || return 1
+    python3 tests/mousestream.py "$K2_OUT/stream.bin"
+    emu mousejump --steps 25001 --frames 1100 --mouse 0 --mouse-stream "60:$K2_OUT/stream.bin" \
+        --expect 'JUMPS 0  LET GO 0  AT 200 100'
     # Plugged in late: it reports itself.
     emu mousetest "$@" --mouse 1 --input 30:mouse:170:1,30:mouse:0:0,$m
     # Middle C at 32, 120, across to C sharp at 40, let go.
     emu piano --steps 25001 --frames 300 --mouse 0 --psg 262@10,277@10 \
-        --input 200:mouse:25:1,200:mouse:0:1,200:mouse:0:1,210:mouse:9:1,210:mouse:16:1,210:mouse:0:1,220:mouse:8:1,220:mouse:0:1,220:mouse:0:1,240:key:63:1
+        --input 200:mouse:24:1,200:mouse:128:1,200:mouse:0:1,200:mouse:24:1,200:mouse:128:1,200:mouse:0:1,200:mouse:9:1,200:mouse:0:1,200:mouse:0:1,210:mouse:9:1,210:mouse:16:1,210:mouse:0:1,220:mouse:8:1,220:mouse:0:1,220:mouse:0:1,240:key:63:1
     return $r
 }
 
