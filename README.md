@@ -899,6 +899,7 @@ if (n)
 
 The order can differ each time. Networks that keep wireless devices apart, such as many guest
 networks, hide printers from it. An empty list with `ipp_error()` 0 means that none answered.
+`examples/find` lists the printers, and prints a page on the one whose number you press.
 
 - **It sends while you print,** 2 KB at a time, so do not wait for a key within a page.
 - **`true` from `ipp_close()`** means that the printer has the job, not that paper came out.

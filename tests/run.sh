@@ -297,10 +297,13 @@ ipp() {
         { echo "#define PART $part"; cat tests/ipptest.c; } >"$K2_OUT/ipp$part.c"
         build "$K2_OUT/ipp$part.c" || return 1
     done
-    build examples/ipp/ipp.c && build tests/findtest.c || return 1
+    build examples/ipp/ipp.c && build tests/findtest.c && build examples/find/find.c || return 1
     emu findtest --steps 9001 --frames 2500 --wifi "$K2_OUT/find.bin" --expect 'FOUND 3 IN' --expect 'Inky Colour 5100 [A1], 192.168.1.101, COLOUR' \
         --expect 'Grey Laser, 192.168.1.102, GREY' --expect 'Caf?, 192.168.1.110:8631, GREY' \
         --expect 'ONLY 1: Inky' --expect 'OPEN: 0' --expect 'FINDTEST DONE'
+    emu find --steps 9001 --frames 2600 --wifi "$K2_OUT/findpage.bin" \
+        --input 1100:key:56:1,1103:key:56:0 --expect 'Caf?' --expect 'PRINTING ON Inky Colour 5100' --expect 'DONE: THE PRINTER HAS' --reject FAILED
+    python3 tests/checkipp.py "$K2_OUT/findpage.bin" "$K2_OUT/findpage" 4 || r=1
     for part in 1 2 3; do
         ( emu ipp$part --steps 6001 --frames 5000 --wifi "$K2_OUT/ipp$part.bin" --expect 'IPPTEST PASSED' --reject BAD
           python3 tests/checkipp.py "$K2_OUT/ipp$part.bin" "$K2_OUT/page$part" $part || r=1

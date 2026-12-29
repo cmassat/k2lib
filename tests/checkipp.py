@@ -89,6 +89,7 @@ def main():
         assert [(u, *p[:5]) for u, p in found] == {
             1: [('ipp://192.168.1.103:631/ipp/print', 300, 2550, 3300, 1, letter)],
             2: [('ipp://192.168.1.101:631/ipp/print', 300, 2550, 3300, 3, letter)] * 2,
+            4: [('ipp://192.168.1.101:631/ipp/print', 300, 2550, 3300, 3, letter)],     # examples/find
             3: [('ipp://192.168.1.102:631/ipp/print', 600, 4960, 7016, 1, 'iso_a4_210x297mm')]}[part], 'other pages'
         out = found[0][1][5]
     if part == 2:
@@ -98,6 +99,9 @@ def main():
         top = 150 + 100 + 50                # margin, a line of size 2, an empty one
         assert at(314, top) == at(315, top - 1) == at(315 + 640, top) == at(315, top + 480) == white, 'bitmap edge'
         assert at(315, top) == at(634, top + 239) == cyan and at(635, top) == at(954, top + 479) == red, 'bitmap'
+    if part == 4:
+        inks = {r[x:x + 3] for r in out for x in range(0, len(r), 3)}
+        assert inks == {b'\xff' * 3, b'\0' * 3, b'\xc8\0\0', b'\0\x8c\0', b'\0\0\xc8'}, inks
     if part == 3:
         left = (4960 // 2 - 1920) // 2 * 2
         assert set(b''.join(out)) == {255, 76}, 'grey of red'
