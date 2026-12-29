@@ -269,6 +269,25 @@ wifi() {
     return $r
 }
 
+# Made-up printers that know IPP, one PART of the test at a time.
+ipp() {
+    pids=
+    mkdir -p "$K2_OUT"
+    for part in 1 2 3; do
+        { echo "#define PART $part"; cat tests/ipptest.c; } >"$K2_OUT/ipp$part.c"
+        build "$K2_OUT/ipp$part.c" || return 1
+    done
+    build examples/ipp/ipp.c || return 1
+    for part in 1 2 3; do
+        ( emu ipp$part --steps 6001 --frames 5000 --wifi "$K2_OUT/ipp$part.bin" --expect 'IPPTEST PASSED' --reject BAD
+          python3 tests/checkipp.py "$K2_OUT/ipp$part.bin" "$K2_OUT/page$part" $part || r=1
+          exit $r ) &
+        pids="$pids $!"
+    done
+    for p in $pids; do wait $p || r=1; done
+    return $r
+}
+
 # files CARD [--bad-sector N]: every line filetest.c should print
 files() {
     c=build/card/$1; shift
@@ -284,7 +303,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file write files_demo mp3 mp3stop input mouse gfx sprites line crowd tiles game midi sid opl vgm music wifi'
+groups='base file write files_demo mp3 mp3stop input mouse gfx sprites line crowd tiles game midi sid opl vgm music wifi ipp'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

@@ -37,7 +37,7 @@ the compiler. What it gets is access to the whole machine.
 | `src/audio/` | `k2_psg.c`, `k2_sid.c`, `k2_midi.c` (SAM2695), `k2_opl.c` (OPL3), `k2_mp3.c` and its 65816 driver |
 | `src/gfx/` | `k2_gfx.c` (bitmap), `k2_image.c` (image loader), `k2_sprite.c`, `k2_crowd.c` (multiplexer), `k2_line.c` (line interrupt), `k2_tile.c` |
 | `src/input/` | `k2_input.c`: keyboards, mouse and joysticks; `k2_mouse.c`: the mouse calls |
-| `src/net/` | `k2_wifi.c`: Wi-Fi and TCP with a WizFi360 module |
+| `src/net/` | `k2_wifi.c`: Wi-Fi and TCP with a WizFi360 module. `k2_ipp.c`: printing |
 | `src/fat/` | `k2_file.c` (reading), `k2_write.c` (folders, writing) and the 65816 SD card and FAT32 drivers |
 | `src/k2file.asm` | 65816: joins the SD card and MP3 drivers to the C code |
 
@@ -716,8 +716,10 @@ int main(void)
 | `tcp_open(host, port)` | connects to an address or a name |
 | `tcp_send(data, length)` | sends bytes, up to 65,535 in one call |
 | `tcp_close()` | ends the connection |
+| `tcp_buffer(to, size)` | from now on, keeps what comes in here. `tcp_open` empties it |
+| `tcp_wait(seconds)` | waits for more, and returns how many bytes the buffer has in all |
 
-All but `tcp_close` return `false` if they fail. Then `wifi_error()` is one of these, and
+Those that can fail return `false` if they do. Then `wifi_error()` is one of these, and
 `wifi_reply()` the module's last line:
 
 | Error | | Meaning |
@@ -731,15 +733,15 @@ All but `tcp_close` return `false` if they fail. Then `wifi_error()` is one of t
 | 7 | `K2_WIFI_BAD_NAME` | the name is empty, or something is too long |
 
 - **They wait:** a join can take 40 seconds, `tcp_open` 25. Music stops meanwhile.
-- **Sending only:** one connection at a time, and what comes back is thrown away.
+- **One connection at a time,** and what comes back is thrown away without a `tcp_buffer`.
 - **No encryption:** others on the network can read what is sent.
 - **2.4 GHz only,** and not networks that ask for a user name as well as a password.
 
 ## Printing
 
 The K2 prints straight to a network printer, without a PC. The printer must know PCL and
-listen on port 9100, as most office laser printers do. Printers that only do AirPrint
-will not work.
+listen on port 9100, as most office laser printers do. For others,
+see [IPP](#printing-without-pcl-ipp) below.
 
 ```c
 #include <k2.h>
@@ -820,6 +822,76 @@ The picture is 4.3 x 3.2 inches, and the page about 41 KB. It took less than 30 
   network, devices on the same band could not reach each other: it worked with the printer on
   5 GHz and the K2 on 2.4 GHz. A cable from the printer to the router should do as well.
 - **It connects, but no page or odd characters come out:** the printer does not know PCL.
+  Try [IPP](#printing-without-pcl-ipp).
+
+## Printing without PCL: IPP
+
+Most inkjets, and other printers made since about 2015, know no PCL text but do know IPP
+Everywhere or AirPrint. For those the library draws the page itself, in the K2's font, and
+sends it as a picture (PWG raster) over IPP. It asks the printer for its paper, colours and
+resolution first, so the same program works on a colour inkjet and a black laser.
+
+```c
+#include <k2.h>
+
+int main(void)
+{
+    char ip[16];
+
+    init_text();
+    if (!init_wifi() || !wifi_address(ip, 10))
+        printf("No network: error %d\n", wifi_error());
+    else
+    {
+        if (ipp_open("192.168.1.100", true))                // your printer's address
+        {
+            ipp_size(3);
+            ipp_color(0, 0, 160);
+            ipp_text("Hello World!\n");
+            ipp_size(1);
+            ipp_color(0, 0, 0);
+            ipp_text("Printed by a Wildbits K2.\n");
+            ipp_close();
+        }
+        if (ipp_error())
+            printf("Error %d, status $%x, Wi-Fi %d\n", ipp_error(), ipp_status(), wifi_error());
+        else
+            printf("Printed\n");
+    }
+    for (;;)
+        wait_frame();
+}
+```
+
+| Call | What it does |
+| --- | --- |
+| `ipp_open(printer, color)` | asks the printer what it can do. `"192.168.1.100"`, or with `:port` (631). `color` false: greys, fewer bytes |
+| `ipp_text(text)` | prints. `\n` ends a line, `\f` a page. Long lines go on in the next one, full pages on the next |
+| `ipp_size(n)` | 1 is 80 columns and 60 lines on Letter paper, 2 is 40 columns, up to 8. For whole lines |
+| `ipp_color(r, g, b)` | 0 to 255 each. For whole lines |
+| `ipp_bitmap(n)` | prints the 320 x 240 bitmap in its colours. 6 is as wide as the text, 6.4 inches; 1 is the smallest |
+| `ipp_page()` | ends the page |
+| `ipp_close()` | ends the job and waits for the printer's word. Always call it after printing |
+
+`ipp_open`, `ipp_text`, `ipp_bitmap`, `ipp_page` and `ipp_close` return `false` after a
+failure, and then nothing more is sent. `ipp_error()` tells why:
+
+| Error | | Meaning |
+| --- | --- | --- |
+| 1 | `K2_IPP_WIFI` | the connection failed: see `wifi_error()` |
+| 2 | `K2_IPP_NO_ANSWER` | it connected, but no useful answer came |
+| 3 | `K2_IPP_NOT_IPP` | an HTTP error, whose number is `ipp_status()`, such as 404 |
+| 4 | `K2_IPP_FORMAT` | the printer does not take PWG raster at 300 or 600 dots per inch |
+| 5 | `K2_IPP_REFUSED` | `ipp_status()` is the IPP status. `$507`: busy, try again later |
+
+- **It sends while you print,** 2 KB at a time, so do not wait for a key within a page.
+- **`true` from `ipp_close()`** means that the printer has the job, not that paper came out.
+- **No encryption,** and no printers that insist on it or on a password.
+- **Memory:** about 11 KB of the 31 KB, on top of the Wi-Fi calls: 6.7 KB of code, the rest buffers.
+
+`examples/ipp` prints a page with text, colours and the bitmap: set `PRINTER` at its top. In
+colour that page is about 50 KB. It took 13 seconds from a K2 on 2026-12-28, on an HP
+Smart Tank 5100.
 
 ## Sound test
 

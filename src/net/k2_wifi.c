@@ -21,6 +21,14 @@ static char	address[40];            // 16 will do, but -O3 would put that in the
 static char	network[33];
 static char	command[224];           // a join with every character escaped fits
 static char	error;
+static char	filled;                 // characters in line so far
+
+static char *	in;                 // where to put what comes in over TCP
+static unsigned	in_size, in_count;
+static bool		in_closed;
+static char		packet_at;          // characters of "+IPD," seen; IN_PACKET: inside its data
+static unsigned	packet_left;
+#define IN_PACKET	6
 
 static void pause(unsigned frames)
 {
@@ -50,6 +58,42 @@ static bool uart_print(const char * s)
 	return true;
 }
 
+// Every byte from the module goes through here. It takes out the data from the other side,
+// which comes at any time as "+IPD,", its length, ":" and the bytes. true: c was part of it.
+static bool received(char c)
+{
+	static const char	tag[] = "+IPD,";
+	if (packet_at < 5)
+	{
+		packet_at = c == tag[packet_at] ? packet_at + 1 : c == '+';
+		packet_left = 0;
+		return false;
+	}
+	if (packet_at == 5)
+	{
+		if (c >= '0' && c <= '9')
+		{
+			packet_left = packet_left * 10 + (c - '0');
+			return false;
+		}
+		packet_at = c == ':' && packet_left ? IN_PACKET : 0;
+		return packet_at == IN_PACKET;
+	}
+	for (;;)
+	{
+		if (in_count < in_size)
+			in[in_count++] = c;
+		if (!--packet_left)
+		{
+			packet_at = 0;
+			return true;
+		}
+		if (far_peek(UART_CTRL) & RX_EMPTY)         // the rest comes later
+			return true;
+		c = far_peek(UART_DATA);
+	}
+}
+
 // Throw away late replies, until nothing has come for some frames.
 static void drain(char quiet)
 {
@@ -57,9 +101,10 @@ static void drain(char quiet)
 	while (frame_count() - start < quiet && frame_count() - begin < 5 * SECOND)
 		if (!(far_peek(UART_CTRL) & RX_EMPTY))
 		{
-			far_peek(UART_DATA);
+			received(far_peek(UART_DATA));
 			start = frame_count();
 		}
+	filled = 0;
 }
 
 // Text in quotes, with \ before special characters.
@@ -80,27 +125,31 @@ static void unquote(char * to, const char * from, char size)
 static char read_reply(unsigned frames)
 {
 	unsigned	start = frame_count();
-	char		n = 0;
 
 	while (frame_count() - start < frames)
 	{
 		if (far_peek(UART_CTRL) & RX_EMPTY)
 			continue;
 		char	c = far_peek(UART_DATA);
-		if (n == 0 && c == '>')
+		if (received(c))
+		{
+			filled = 0;
+			continue;
+		}
+		if (filled == 0 && c == '>')
 			return R_PROMPT;
 
 		// The CR ends a line: the UART can hold the LF back until another byte comes.
 		if (c != '\r' && c != '\n')
 		{
-			if (n < sizeof(line) - 1 && (n || c != ' '))
-				line[n++] = c;
+			if (filled < sizeof(line) - 1 && (filled || c != ' '))
+				line[filled++] = c;
 			continue;
 		}
-		if (n == 0)
+		if (filled == 0)
 			continue;
-		line[n] = 0;
-		n = 0;
+		line[filled] = 0;
+		filled = 0;
 		if (line[0] == 'A' && line[1] == 'T')       // an echo, perhaps with a password
 			continue;
 		strcpy(last_line, line);
@@ -113,6 +162,8 @@ static char read_reply(unsigned frames)
 			return R_ERROR;
 		if (!strncmp(line, "busy ", 5))
 			return R_BUSY;
+		if (!strcmp(line, "CLOSED"))
+			in_closed = true;
 		if (!strncmp(line, "+CIFSR:STAIP,", 13))
 			unquote(address, line + 13, sizeof(address));
 		if (!strncmp(line, "+CWJAP_", 7))           // CUR or DEF, then : or =
@@ -158,6 +209,7 @@ static bool at(const char * cmd, char wanted, unsigned frames)
 bool init_wifi(void)
 {
 	init_flat_mem();
+	packet_at = 0;
 	if (!at("AT", R_OK, SECOND))
 	{
 		// Perhaps an earlier program left it in transparent mode.
@@ -264,8 +316,27 @@ bool wifi_address(char * ip, char seconds)
 	}
 }
 
+void tcp_buffer(void * to, unsigned size)
+{
+	in = (char *)to;
+	in_size = size;
+	in_count = 0;
+}
+
+unsigned tcp_wait(char seconds)
+{
+	unsigned	before = in_count, start = frame_count();
+	while (!in_closed && frame_count() - start < (unsigned)seconds * SECOND)
+		if (read_reply(6) == R_NONE && in_count != before)     // some came, then a pause
+			break;
+	return in_count;
+}
+
 bool tcp_open(const char * host, unsigned port)
 {
+	in_count = 0;
+	in_closed = false;
+	packet_at = 0;
 	if (strlen(host) > 128)
 	{
 		error = K2_WIFI_BAD_NAME;
@@ -287,13 +358,17 @@ bool tcp_send(const void * data, unsigned len)
 		len -= part;
 		error = K2_WIFI_NO_REPLY;
 		while (part--)
+		{
 			if (!uart_put(*p++))
 				return false;
+			if (!(far_peek(UART_CTRL) & RX_EMPTY))  // an answer can come before the end
+				received(far_peek(UART_DATA));
+		}
 
 		// Never sent again from here on: the other side may have it already.
 		char	r;
 		do
-			r = read_reply(15 * SECOND);
+			r = read_reply(90 * SECOND);     // a printer can pause while it prints
 		while (r == R_OK || r == R_PROMPT || r == R_BUSY);
 		if (r != R_SENT)
 		{
@@ -308,7 +383,9 @@ bool tcp_send(const void * data, unsigned len)
 
 void tcp_close(void)
 {
+	char	e = error;                      // of the call before: closing may fail
 	at("AT+CIPCLOSE", R_OK, 5 * SECOND);
+	error = e;
 }
 
 char wifi_error(void)

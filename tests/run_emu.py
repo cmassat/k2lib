@@ -101,6 +101,13 @@ class Wifi:
     another one follows, as on a K2. `sent` is what arrived over TCP."""
     SSID, PASSWORD = 'My "Net", a\\b', 'pa,ss"w\\rd'
     HOST = '"192.168.1.100",9100'
+    # Printers with IPP: paper, resolutions, colours, how they answer
+    IPP = {'"192.168.1.101",631': ('na_letter_8.5x11in', (300, 600), ('sgray_8', 'srgb_8'), 'chunked'),
+           '"192.168.1.102",631': ('iso_a4_210x297mm', (600,), ('sgray_8',), 'closes'),
+           '"192.168.1.103",631': ('na_letter_8.5x11in', (300,), ('sgray_8',), 'busy'),
+           '"192.168.1.104",8631': ('na_letter_8.5x11in', (), (), 'chunked'),
+           '"192.168.1.105",631': ('', (), (), '404'),
+           '"192.168.1.106",631': ('', (), (), 'silent')}
 
     def __init__(self, bus):
         self.bus, self.out, self.later = bus, deque(), []
@@ -108,6 +115,7 @@ class Wifi:
         self.transparent = self.echo = self.server = self.mux = self.saved = self.auto = True
         self.joined, self.tcp, self.want, self.tries, self.busy = True, False, 0, 0, 1
         self.last = 0                   # frame of the last byte received
+        self.ipp, self.asked = None, bytearray()
 
     def say(self, *lines, wait=0):
         data = ''.join('\r\n' + t + '\r\n' for t in lines).encode()
@@ -131,6 +139,10 @@ class Wifi:
         if self.want:
             self.sent.append(v)
             self.want -= 1
+            if self.ipp:
+                self.asked.append(v)
+                if self.asked.endswith(b'\r\n0\r\n\r\n'):
+                    self.answer()
             if not self.want:
                 self.say('Recv', 'SEND OK', wait=1)
             return
@@ -148,6 +160,44 @@ class Wifi:
             line, self.got = self.got.decode('latin1').strip(), bytearray()
             self.log.append(line)
             self.run(line)
+
+    def answer(self):
+        """What a printer says to a whole request, in packets that end anywhere"""
+        paper, dpis, types, how = self.ipp
+        body = self.asked[self.asked.index(b'\r\n\r\n') + 4:]
+        at = body.index(b'\r\n') + 2
+        op, self.asked = body[at + 2] << 8 | body[at + 3], bytearray()
+
+        def attr(tag, name, value):
+            return (bytes([tag]) + len(name).to_bytes(2, 'big') + name.encode() +
+                    len(value).to_bytes(2, 'big') + value)
+        status = 0x0507 if how == 'busy' and op == 2 else 0
+        a = b'\x01\x01' + status.to_bytes(2, 'big') + b'\0\0\0\x01\x01' + attr(0x47, 'attributes-charset', b'utf-8')
+        if op == 0x0B:
+            a += b'\x04' + attr(0x34, 'a-collection', b'') + attr(0x4A, '', b'x' * 90)
+            a += attr(0x44, 'media-default', b'iso_a5_148x210mm') + attr(0x44, 'media-ready', paper.encode())
+            a += attr(0x44, '', b'iso_a6_105x148mm')
+            for i, d in enumerate(dpis):
+                name = '' if i else 'pwg-raster-document-resolution-supported'
+                a += attr(0x32, name, d.to_bytes(4, 'big') * 2 + b'\x03')
+            for i, c in enumerate(types):
+                a += attr(0x44, '' if i else 'pwg-raster-document-type-supported', c.encode())
+        a += b'\x03'
+        if how == 'silent':
+            return
+        if how == '404':
+            a = b'HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\nOK\r\n'
+        elif how == 'closes':
+            a = b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n' % len(a) + a
+        else:
+            a = (b'HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTRANSFER-Encoding: chunked\r\n\r\n' +
+                 b''.join(b'%X\r\n%s\r\n' % (len(a[i:i + 77]), a[i:i + 77]) for i in range(0, len(a), 77)) + b'0\r\n\r\n')
+        for i in range(0, len(a), 150):
+            self.later.append((self.bus.frame + 2 + i // 150, b'\r\n+IPD,%d:' % len(a[i:i + 150]) + a[i:i + 150]))
+        if how == 'closes':
+            self.tcp, self.ipp = False, None
+            self.say('CLOSED', wait=20)
+        self.later.sort(key=lambda e: e[0])
 
     def join(self, text):
         parts, part, text = [], None, iter(text)
@@ -203,7 +253,8 @@ class Wifi:
             ok, self.tcp = self.tcp, False
         elif c.startswith('AT+CIPSTART="TCP",'):
             self.tries += 1
-            ok = self.tcp = self.joined and c[18:] == self.HOST and self.tries > 1
+            self.ipp, self.asked = self.IPP.get(c[18:]), bytearray()
+            ok = self.tcp = self.joined and (c[18:] == self.HOST or bool(self.ipp)) and self.tries > 1
             if ok:
                 self.say('CONNECT')
         elif c.startswith('AT+CIPSEND='):

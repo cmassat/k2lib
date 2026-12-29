@@ -402,10 +402,42 @@ bool wifi_address(char * ip, char seconds);
 char wifi_error(void);              // K2WifiError of the last call
 const char * wifi_reply(void);      // the module's last line, for error messages
 
-// One TCP connection at a time, for sending: what comes back is thrown away.
+// One TCP connection at a time. What comes back is thrown away, unless there is a buffer.
 bool tcp_open(const char * host, unsigned port);    // address or name
 bool tcp_send(const void * data, unsigned len);
 void tcp_close(void);
+// Receiving: from now on what comes in goes to this buffer, which must stay where it is
+// until tcp_buffer(0, 0). tcp_open() empties it, and what does not fit is lost.
+void tcp_buffer(void * to, unsigned size);
+// Wait until more has come in, the other side hangs up, or the time is over. Returns how
+// many bytes are in the buffer in all.
+unsigned tcp_wait(char seconds);
+
+// Printing on a network printer that knows IPP Everywhere, as most made since 2015 do. Needs
+// init_wifi() and an address. The page is a picture made here, so no printer fonts:
+// 80 columns on A4 and Letter, in the K2's font. Calls send as they go; false: failed,
+// and so will all others until ipp_close(). Do not pause for long within a page.
+enum K2IppError
+{
+	K2_IPP_OK,
+	K2_IPP_WIFI,                // see wifi_error()
+	K2_IPP_NO_ANSWER,           // it connected, but said nothing useful
+	K2_IPP_NOT_IPP,             // the answer is an HTTP error: ipp_status() is its number
+	K2_IPP_FORMAT,              // it does not take PWG raster at 300 or 600 dots per inch
+	K2_IPP_REFUSED              // ipp_status() is the IPP status, such as $0507: busy
+};
+
+// Asks the printer about paper, colour and resolution. "192.168.1.100", or with ":port".
+// color false: greys, which are half as many bytes. A black printer gets greys anyway.
+bool ipp_open(const char * printer, bool color);
+void ipp_size(char size);           // of whole lines: 1 (80 columns) to 8 (10)
+void ipp_color(char r, char g, char b);     // of whole lines, 0-255 each
+bool ipp_text(const char * text);   // \n ends a line, \f a page. Long lines wrap
+bool ipp_bitmap(char size);         // with its colours. 6 is as wide as the text, 1 the smallest
+bool ipp_page(void);                // end the page, if there is one
+bool ipp_close(void);               // end the job. true: the printer has accepted it
+char ipp_error(void);               // K2IppError
+unsigned ipp_status(void);
 
 // Restart the K2, for leaving a program. Does not return.
 void k2_reset(void);
