@@ -2,9 +2,19 @@
 #include "k2_internal.h"
 
 // Linked only into programs that call init_sd().
+// K2_FILE_FAR: the image lives in a PGZ segment at $108000 instead of
+// the $4080-$C000 program window. init_sd copies it to $C000 before
+// anything calls sram_alloc, which starts at $108000.
+#ifdef K2_FILE_FAR
+#ifndef K2_FILE_BYTES
+#error K2_FILE_BYTES must be the size of k2file.bin
+#endif
+#define K2_FILE_IMAGE 0x108000ul
+#else
 static const char k2_file_module[] = {
 #embed "k2file.bin"
 };
+#endif
 
 bool		k2_sd_loaded;       // the jump table at $C000 exists
 char		k2_load_error;
@@ -17,7 +27,11 @@ bool init_sd(void)
 	init_flat_mem();
 	k2_load_error = 0;
 	k2_writing = false;
+#ifdef K2_FILE_FAR
+	far_copy(0xc000ul, K2_FILE_IMAGE, K2_FILE_BYTES);
+#else
 	far_write(0xc000ul, k2_file_module, sizeof(k2_file_module));
+#endif
 	k2_sd_loaded = true;
 	sd_start();
 	return bargs.b[0] == 0;

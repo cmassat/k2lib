@@ -37,6 +37,21 @@ file() {
     return $r
 }
 
+# The file test with the SD card module at $108000 (K2_FILE_FAR), and without it anywhere.
+filefar() {
+    mkdir -p "$K2_OUT"
+    K2_OSCAR64=${OSCAR64:-} OSCAR64=$PWD/tests/oscar64far.sh ./build.sh "$opt" tests/filetest.c >/dev/null || return 1
+    if python3 tests/run_emu.py "$K2_OUT/filetest.pgz" --sd build/card/plain/card.img --frames 1000 --quiet \
+        --expect 'card ready' >/dev/null; then
+        echo "filefar: it works without the module, so this tests nothing"; r=1
+    fi
+    python3 tests/addmodule.py "$K2_OUT/filetest.pgz" "$K2_OUT/k2file.bin" "$K2_OUT/far.pgz" || return 1
+    mv "$K2_OUT/far.pgz" "$K2_OUT/filetest.pgz"
+    files plain --expect 'block at 108000' || r=1
+    files mbr || r=1
+    return $r
+}
+
 # KIND CARD [run_emu.py options]: run writetest.c, then check the card it leaves
 written() {
     kind=$1 c=build/card/$2 o=$K2_OUT/$1-$(basename "$2" .img); shift 2
@@ -303,7 +318,7 @@ files() {
 mkdir -p build
 python3 tests/mkcard.py build/card/plain
 python3 tests/mkcard.py build/card/mbr --mbr
-groups='base file write files_demo mp3 mp3stop input mouse gfx sprites line crowd tiles game midi sid opl vgm music wifi ipp'
+groups='base file filefar write files_demo mp3 mp3stop input mouse gfx sprites line crowd tiles game midi sid opl vgm music wifi ipp'
 pids=
 for opt in -O0 -O1 -O2 -O3; do
     for g in $groups; do

@@ -71,6 +71,12 @@ int main(void)
 		return 0;
 	}
 	puts("card ready");
+#ifdef K2_FILE_FAR
+	// The module was started from there. From now on that memory is for the program.
+	far_t	block = sram_alloc(0x4000);
+	far_fill(block, 0xdb, 0x4000);
+	printf("block at %lx\n", block);
+#endif
 	make_table();
 
 	test("wiznet.pgz");
