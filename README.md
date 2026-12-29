@@ -865,6 +865,7 @@ int main(void)
 
 | Call | What it does |
 | --- | --- |
+| `ipp_find(list, max)` | looks for printers on the network. Returns how many it put in the list |
 | `ipp_open(printer, color)` | asks the printer what it can do. `"192.168.1.100"`, or with `:port` (631). `color` false: greys, fewer bytes |
 | `ipp_text(text)` | prints. `\n` ends a line, `\f` a page. Long lines go on in the next one, full pages on the next |
 | `ipp_size(n)` | 1 is 80 columns and 60 lines on Letter paper, 2 is 40 columns, up to 8. For whole lines |
@@ -884,10 +885,26 @@ failure, and then nothing more is sent. `ipp_error()` tells why:
 | 4 | `K2_IPP_FORMAT` | the printer does not take PWG raster at 300 or 600 dots per inch |
 | 5 | `K2_IPP_REFUSED` | `ipp_status()` is the IPP status. `$507`: busy, try again later |
 
+`ipp_find()` lists only printers that `ipp_open()` can print on, by multicast DNS (Bonjour). It
+takes about 6 seconds:
+
+```c
+static K2Printer list[8];
+char n = ipp_find(list, 8);
+for (char i = 0; i < n; i++)
+    printf("%s at %s%s\n", list[i].name, list[i].address, list[i].color ? ", colour" : "");
+if (n)
+    ipp_open(list[0].address, true);
+```
+
+The order can differ each time. Networks that keep wireless devices apart, such as many guest
+networks, hide printers from it. An empty list with `ipp_error()` 0 means that none answered.
+
 - **It sends while you print,** 2 KB at a time, so do not wait for a key within a page.
 - **`true` from `ipp_close()`** means that the printer has the job, not that paper came out.
 - **No encryption,** and no printers that insist on it or on a password.
 - **Memory:** about 11 KB of the 31 KB, on top of the Wi-Fi calls: 6.7 KB of code, the rest buffers.
+  `ipp_find()` adds about 3 KB.
 
 `examples/ipp` prints a page with text, colours and the bitmap: set `PRINTER` at its top. In
 colour that page is about 50 KB. It took 13 seconds from a K2 on 2026-12-28, on an HP

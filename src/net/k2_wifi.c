@@ -332,7 +332,7 @@ unsigned tcp_wait(char seconds)
 	return in_count;
 }
 
-bool tcp_open(const char * host, unsigned port)
+bool k2_net_open(const char * kind, const char * host, unsigned port)
 {
 	in_count = 0;
 	in_closed = false;
@@ -342,8 +342,13 @@ bool tcp_open(const char * host, unsigned port)
 		error = K2_WIFI_BAD_NAME;
 		return false;
 	}
-	sprintf(command, "AT+CIPSTART=\"TCP\",\"%s\",%u", host, port);
+	sprintf(command, "AT+CIPSTART=\"%s\",\"%s\",%u", kind, host, port);
 	return at(command, R_OK, 25 * SECOND);
+}
+
+bool tcp_open(const char * host, unsigned port)
+{
+	return k2_net_open("TCP", host, port);
 }
 
 bool tcp_send(const void * data, unsigned len)

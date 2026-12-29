@@ -109,7 +109,45 @@ class Wifi:
            '"192.168.1.105",631': ('', (), (), '404'),
            '"192.168.1.106",631': ('', (), (), 'silent')}
 
+    # What printers say to multicast DNS: (from which question on, message). Only those with
+    # PWG raster and the path ipp/print count.
+    QUESTION = b'K2\0\0\0\1\0\0\0\0\0\0\4_ipp\4_tcp\5local\0\0\x0c\0\1'
+
+    @classmethod
+    def mdns(cls, host, ip, printers, plain=False, broken=False):
+        def name(text):
+            return bytes([len(text)]) + text
+
+        def record(owner, kind, data):
+            return owner + bytes([0, kind, 0, 1, 0, 0, 0, 10]) + len(data).to_bytes(2, 'big') + data
+        ptr, rest = b'', []
+        tail = b'\4_IPP\4_tcp\5LOCAL\0' if plain else b'\xc0\x0c'
+        for title, port, txt in printers:
+            title = name(title.encode()) + tail
+            ptr += record(tail, 12, title)
+            rest += [record(title, 33, b'\0\0\0\0' + port.to_bytes(2, 'big') + name(host) + b'\5local\0'),
+                     record(title, 16, b''.join(name(t) for t in txt))]
+        rest.append(record(name(host) + b'\5local\0', 1, bytes(ip)))
+        if plain:
+            rest.reverse()
+        if broken:                      # a name that points to itself
+            at = 33 + len(ptr)
+            rest = [record((0xC000 | at).to_bytes(2, 'big'), 33, b'\0' * 6 + b'\xc0\x0c')]
+        head = b'K2\x84\0\0\1' + len(printers).to_bytes(2, 'big') + b'\0\0' + len(rest).to_bytes(2, 'big')
+        return head + cls.QUESTION[12:] + ptr + b''.join(rest)
+
+    @classmethod
+    def printers(cls):
+        pwg, rp, pad = b'pdl=image/jpeg,image/urf,image/pwg-raster', b'rp=ipp/print', [b'note=' + b'x' * 200] * 2
+        return [(1, cls.mdns(b'INKY', (192, 168, 1, 101), [('Inky Colour 5100 [A1]', 631, [b'txtvers=1', pwg, rp, b'Color=T'] + pad)])),
+                (1, cls.mdns(b'OLD', (192, 168, 1, 111), [('PCL Only', 631, [b'pdl=application/vnd.hp-PCL', rp])])),
+                (1, cls.mdns(b'BAD', (192, 168, 1, 112), [('Broken', 631, [pwg, rp])], broken=True)),
+                (2, cls.mdns(b'grey', (192, 168, 1, 102), [('Grey Laser', 631, pad + [rp, b'PDL=' + pwg[4:], b'Color=F'])], plain=True)),
+                (2, cls.mdns(b'server', (192, 168, 1, 110), [('Caf\u00e9', 8631, [pwg, rp]),
+                                                          ('Queue', 631, [pwg, b'rp=printers/queue'])]))]
+
     def __init__(self, bus):
+        self.udp, self.asks, self.packet = False, 0, bytearray()
         self.bus, self.out, self.later = bus, deque(), []
         self.got, self.sent, self.log = bytearray(), bytearray(), []
         self.transparent = self.echo = self.server = self.mux = self.saved = self.auto = True
@@ -136,6 +174,19 @@ class Wifi:
 
     def write(self, v):
         gap, self.last = self.bus.frame - self.last, self.bus.frame
+        if self.want and self.udp:
+            self.packet.append(v)
+            self.want -= 1
+            if not self.want:
+                self.say('Recv', 'SEND OK', wait=1)
+                if self.packet != self.QUESTION:
+                    raise Fault(f'unexpected UDP packet {bytes(self.packet)!r}')
+                self.asks, self.packet = self.asks + 1, bytearray()
+                for i, (first, data) in enumerate(self.printers()):
+                    if self.asks >= first:
+                        self.later.append((self.bus.frame + 2 + 2 * i, b'\r\n+IPD,%d:' % len(data) + data))
+                self.later.sort(key=lambda e: e[0])
+            return
         if self.want:
             self.sent.append(v)
             self.want -= 1
@@ -250,11 +301,16 @@ class Wifi:
             ok = not self.server
             self.mux = not ok
         elif c == 'AT+CIPCLOSE':
-            ok, self.tcp = self.tcp, False
+            ok, self.tcp, self.udp = self.tcp, False, False
         elif c.startswith('AT+CIPSTART="TCP",'):
             self.tries += 1
             self.ipp, self.asked = self.IPP.get(c[18:]), bytearray()
             ok = self.tcp = self.joined and (c[18:] == self.HOST or bool(self.ipp)) and self.tries > 1
+            if ok:
+                self.say('CONNECT')
+        elif c == 'AT+CIPSTART="UDP","224.0.0.251",5353':
+            self.tries += 1
+            ok = self.tcp = self.udp = self.joined and self.tries > 1
             if ok:
                 self.say('CONNECT')
         elif c.startswith('AT+CIPSEND='):

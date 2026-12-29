@@ -22,7 +22,12 @@ static unsigned	status;
 
 // ---- Sending, in HTTP chunks: three hex digits, CR LF, the bytes, CR LF.
 
-static char		out[2048];
+// One buffer for both ways, because ipp_find() needs all of it.
+#define OUT_SIZE	2048
+#define IN_SIZE		1536
+static char		buffer[OUT_SIZE + IN_SIZE];
+#define out			buffer
+#define in			(buffer + OUT_SIZE)
 static unsigned	out_at;
 
 __noinline static void fail(char why)
@@ -51,7 +56,7 @@ static void flush(void)
 __noinline static void put(char c)
 {
 	out[out_at++] = c;
-	if (out_at == sizeof(out) - 2)
+	if (out_at == OUT_SIZE - 2)
 		flush();
 }
 
@@ -90,7 +95,6 @@ __noinline static void attribute(char tag, const char * name, const char * value
 
 // ---- Receiving.
 
-static char		in[1536];
 static unsigned	in_at, in_end, chunk;
 static bool		chunked, short_of;      // short_of: the answer is not all here yet
 
@@ -308,7 +312,7 @@ __noinline static void request(char operation)
 {
 	static char	text[176];
 
-	tcp_buffer(in, sizeof(in));
+	tcp_buffer(in, IN_SIZE);
 	bool	open = false;                   // a sleeping printer can miss the first try
 	for (char i = 0; i < 3 && !open; i++)
 		open = tcp_open(host, port);
@@ -655,6 +659,253 @@ bool ipp_close(void)
 		finish(60);
 	in_job = false;
 	return !error;
+}
+
+// ---- Finding printers: one question by multicast DNS, "who has _ipp._tcp?". It comes from
+// an ordinary port, so each printer answers to us alone, in one message with all there is
+// to know: PTR gives a printer's name, SRV its host and port, TXT what it can do, A the address.
+
+#define DNS_A		1
+#define DNS_PTR		12
+#define DNS_TXT		16
+#define DNS_SRV		33
+#define ROUNDS		3               // answers can get lost, and some printers sleep
+#define ROUND		75              // frames
+
+static const char	question[33] = {
+	'K', '2', 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+	4, '_', 'i', 'p', 'p', 4, '_', 't', 'c', 'p', 5, 'l', 'o', 'c', 'a', 'l', 0, 0, DNS_PTR, 0, 1
+};
+
+static char *	msg;                    // the answer looked at, and how much there is of it
+static unsigned	msg_len;
+static unsigned	rec_type, rec_data, rec_len;    // of the record looked at
+static unsigned	records, first_record;
+
+__noinline static unsigned msg2(unsigned at)
+{
+	return ((unsigned)msg[at] << 8) | msg[at + 1];
+}
+
+// Names are labels with their length in front. $C0 and up points to the rest, elsewhere.
+// Where is the label that `at` means? 0: nowhere.
+__noinline static unsigned label(unsigned at)
+{
+	for (char hops = 0; hops < 8 && at < msg_len; hops++)
+	{
+		if (msg[at] < 64)
+			return at + msg[at] < msg_len ? at : 0;
+		if (at + 1 >= msg_len)
+			break;
+		at = msg2(at) & 0x3fff;
+	}
+	return 0;
+}
+
+__noinline static char lower(char c)
+{
+	return c >= 'A' && c <= 'Z' ? c + 32 : c;
+}
+
+__noinline static bool same_name(unsigned a, unsigned b)
+{
+	for (char labels = 0; labels < 32; labels++)
+	{
+		a = label(a);
+		b = label(b);
+		if (!a || !b || msg[a] != msg[b])
+			return false;
+		char	n = msg[a];
+		if (!n || a == b)
+			return true;
+		for (; n; n--)
+			if (lower(msg[++a]) != lower(msg[++b]))
+				return false;
+		a++;
+		b++;
+	}
+	return false;
+}
+
+__noinline static unsigned after_name(unsigned at)
+{
+	while (at < msg_len)
+	{
+		char	n = msg[at];
+		if (n >= 64)
+			return at + 2;
+		at += n + 1u;
+		if (!n)
+			break;
+	}
+	return at;
+}
+
+// Fills in rec_*. Returns where the next record starts, 0 if this one is not all there.
+__noinline static unsigned read_record(unsigned at)
+{
+	at = after_name(at);
+	if (at + 10 > msg_len)
+		return 0;
+	rec_type = msg2(at);
+	rec_len = msg2(at + 8);
+	rec_data = at + 10;
+	return rec_len > msg_len - rec_data ? 0 : rec_data + rec_len;
+}
+
+// The record of this type and this owner, in rec_*.
+__noinline static bool find_record(unsigned type, unsigned owner)
+{
+	unsigned	at = first_record;
+	for (unsigned i = 0; i < records; i++)
+	{
+		unsigned	end = read_record(at);
+		if (rec_type == type && same_name(at, owner))
+			return true;
+		at = end;
+	}
+	return false;
+}
+
+// Is `text` in these n bytes, or only at their start? In lower case.
+__noinline static bool has_text(const char * p, char n, const char * text, bool anywhere)
+{
+	for (; n; n--, p++)
+	{
+		char	i = 0;
+		while (text[i] && i < n && lower(p[i]) == text[i])
+			i++;
+		if (!text[i])
+			return true;
+		if (!anywhere)
+			break;
+	}
+	return false;
+}
+
+// Adds the printer with this name, if it is new and we can print on it.
+static bool add_printer(unsigned name, K2Printer * to, char count)
+{
+	if (!find_record(DNS_SRV, name) || rec_len < 7)
+		return false;
+	unsigned	at_port = msg2(rec_data + 4), at_host = rec_data + 6;
+	if (!find_record(DNS_TXT, name))
+		return false;
+	bool	raster = false, color = false;
+	for (unsigned at = rec_data, end = rec_data + rec_len; at < end;)
+	{
+		char			n = msg[at++];
+		const char *	p = msg + at;
+		if (n > end - at)
+			break;
+		if (has_text(p, n, "pdl=", false))
+			raster = has_text(p, n, "image/pwg-raster", true);
+		else if (has_text(p, n, "color=t", false))
+			color = true;
+		else if (has_text(p, n, "rp=", false) && !(n == 12 && has_text(p, n, "rp=ipp/print", false)))
+			return false;               // ipp_open() knows no other path
+		at += n;
+	}
+	if (!raster || !find_record(DNS_A, at_host) || rec_len != 4)
+		return false;
+
+	K2Printer *		p = to + count;
+	const char *	a = msg + rec_data;
+	sprintf(p->address, at_port == 631 ? "%u.%u.%u.%u" : "%u.%u.%u.%u:%u",
+		(unsigned)a[0], (unsigned)a[1], (unsigned)a[2], (unsigned)a[3], at_port);
+	for (char i = 0; i < count; i++)
+		if (!strcmp(to[i].address, p->address))
+			return false;
+	p->color = color;
+	name = label(name);
+	char	size = 0;
+	for (char n = msg[name]; n; n--)
+	{
+		char	c = msg[++name];
+		if (c >= 0xc0)                  // the first byte of a letter in UTF-8
+			c = '?';
+		if (c >= ' ' && c < 127 && size < sizeof(p->name) - 1)
+			p->name[size++] = c;
+	}
+	p->name[size] = 0;
+	return true;
+}
+
+// All printers in the answer at msg. Returns its length, or 0 if it is not all there.
+static unsigned read_answer(K2Printer * list, char max, char * count)
+{
+	unsigned	at = 12;
+	for (unsigned i = msg2(4); i; i--)  // our question, again
+	{
+		at = after_name(at) + 4;
+		if (at > msg_len)
+			return 0;
+	}
+	first_record = at;
+	records = msg2(6) + msg2(8) + msg2(10);
+	unsigned	end = 0;
+	for (unsigned i = 0; i < records; i++)
+	{
+		at = read_record(at);
+		if (!at)
+			records = i;                // cut off: what came before may do
+		else if (i + 1 == records)
+			end = at;
+	}
+	at = first_record;
+	for (unsigned i = 0; i < records && *count < max; i++)
+	{
+		unsigned	next_at = read_record(at), name = label(rec_data);
+		if (rec_type == DNS_PTR && name && same_name(at, 12) && add_printer(name, list, *count))
+			++*count;
+		at = next_at;
+	}
+	return end;
+}
+
+char ipp_find(K2Printer * list, char max)
+{
+	char	count = 0;
+	bool	open = false;
+
+	if (in_job)                         // the buffer is in use
+		return 0;
+	error = K2_IPP_OK;
+	status = 0;
+	for (char i = 0; i < 3 && !open; i++)
+		open = k2_net_open("UDP", "224.0.0.251", 5353);
+	if (!open)
+		fail(K2_IPP_WIFI);
+	for (char i = 0; i < ROUNDS && !error && count < max; i++)
+	{
+		tcp_buffer(buffer, sizeof(buffer));
+		unsigned	start = frame_count(), n = 0;
+		if (!tcp_send(question, sizeof(question)))
+			fail(K2_IPP_WIFI);
+		while (!error && frame_count() - start < ROUND)
+			n = tcp_wait(1);
+		if (n)
+		{
+			char	ip[16];
+			wifi_address(ip, 0);        // the last byte only comes out when another one follows
+			n = tcp_wait(0);
+		}
+		for (unsigned at = 0; at + 12 < n;)
+		{
+			unsigned	len = 0;
+			msg = buffer + at;
+			if (msg[0] == 'K' && msg[1] == '2' && (msg[2] & 0x80))
+			{
+				msg_len = n - at;
+				len = read_answer(list, max, &count);
+			}
+			at += len ? len : 1;
+		}
+	}
+	if (open)
+		tcp_close();
+	tcp_buffer(0, 0);
+	return count;
 }
 
 char ipp_error(void)

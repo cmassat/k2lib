@@ -52,6 +52,9 @@ void k2_mouse_place(int x, int y);
 extern char	k2_load_error;      // k2_file.c
 extern bool	k2_writing;         // k2_file.c: between create_file and finish_file
 
+// k2_wifi.c: "TCP" or "UDP". The tcp_ calls work on both; one tcp_send() is one packet.
+bool k2_net_open(const char * kind, const char * host, unsigned port);
+
 void k2_codec_open(void);       // k2.c: hear every sound source
 
 // VICKY, for the bitmap, sprites and tile maps.

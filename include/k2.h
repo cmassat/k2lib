@@ -427,6 +427,16 @@ enum K2IppError
 	K2_IPP_REFUSED              // ipp_status() is the IPP status, such as $0507: busy
 };
 
+// Asks the network for printers, which takes about 5 seconds. Returns how many it put in
+// the list: only those that ipp_open() can print on. 0: none, or see ipp_error().
+typedef struct K2Printer
+{
+	char	name[48];           // "Brother HL-L2460DW"
+	char	address[24];        // for ipp_open()
+	bool	color;
+} K2Printer;
+char ipp_find(K2Printer * list, char max);
+
 // Asks the printer about paper, colour and resolution. "192.168.1.100", or with ":port".
 // color false: greys, which are half as many bytes. A black printer gets greys anyway.
 bool ipp_open(const char * printer, bool color);
